@@ -299,8 +299,6 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - 2026-12-04 Claude Code: owner: "no need for cache" (a posting can go up and down within minutes). Removed the 15-min
   TTL and stale-if-error; every search revalidates every board by ETag (live repeat: 2.3 s, three 304s). Postings a
   board stops listing get `gone_at` ("Taken down"), hidden by default, flagged in Applied. 162 tests pass.
-
-
 - 2026-12-04 Claude Code: owner asked for Gemma 27B IT via the Gemini key. Google's docs (fetched 4 Dec 2026) list
   only Gemma 4 on the Gemini API (`gemma-4-31b-it`, `gemma-4-26b-a4b-it`); Gemma 3 27B isn't listed, and no Gemma
   rate limits or prices are published. Default set to `gemma-4-26b-a4b-it` (closest small model; ~4B active),
@@ -310,4 +308,3 @@ the ETH letter, and any ECG work (none found, so none claimed).
   filters (schema-checked; exact-word rules win). Company summary uses the same client. `python -m app.llm --check`
   lists the Gemma models a key can call. 176 tests pass (mocked Gemma-shaped replies). **NOT run live: no key in
   .env yet.** Repo .env GEMINI_MODEL changed to gemma-4-26b-a4b-it; owner to change the Desktop copy.
-\n
