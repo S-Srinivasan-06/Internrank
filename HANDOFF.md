@@ -1,7 +1,20 @@
 # Handoff: InternRank (and related work) for Claude Code
 
 Owner: S. Srinivasan (srinivasansubr2006@gmail.com), KIIT B.Tech CSE 2024–2028.
-Written 4 Dec 2026 at the end of a Claude (claude.ai) session. Read this file fully before changing anything.
+Repo: https://github.com/S-Srinivasan-06/internrank (branch `main`, **public**). Written 4 Dec 2026, rewritten after the
+first push. From here on the owner continues with Claude Code. Read this file fully before changing anything.
+
+## Getting started in Claude Code
+```
+git clone https://github.com/S-Srinivasan-06/internrank
+cd internrank
+python -m venv .venv && .venv\Scripts\activate      # Windows (owner's machine); use source .venv/bin/activate elsewhere
+pip install -r requirements.txt
+pytest -q                                            # expect 34 passed
+python -m app.cli "AI agent intern"                  # FIRST real live run, see "State at handoff"
+```
+`.env` is not in the repo. Copy `.env.example` to `.env` if keys are needed; never commit it. The repo is public, so
+check every diff for keys, personal data and the owner's résumé before pushing.
 
 ## Ground rules from the owner (do not break)
 - **Commits are authored by the owner only.** Use `git -c user.name="Srinivasan" -c user.email="srinivasansubr2006@gmail.com" commit ...`.
@@ -62,7 +75,8 @@ a drifting background pattern moved by transform. Keep this style.
   intervals, Lever `salaryRange.interval` values, Greenhouse `content` escaping.
 - Screenshots in `docs/screenshots` show live mode with a stubbed network and fictional companies (see README). Retake them
   with real data once the live run works, keeping any personal data out.
-- Not yet on GitHub. The owner will create an empty repo; push as the owner (rules above).
+- On GitHub since 4 Dec 2026: 7 commits, all authored by the owner with no trailers. History was scanned for API-key
+  patterns before the push (none found; `BSA-secret-123` in `tests/test_sources.py` is a fake test value).
 
 ## Next task: résumé in, start to finish
 Goal: the pipeline should start from the owner's résumé, not only from a typed query. Build it in this order, with tests and a
@@ -89,6 +103,19 @@ small labelled eval for each step, in the same plain style (no new heavy depende
 5. Optional, only if a Gemini key is set: a single AI call to fill in unknown rule checks. Keep an answer only if its
    supporting quote appears verbatim in the posting text, and cache per posting.
 
+## Google Drive (the owner has connected it to Claude Code)
+Read freely; **ask before uploading, renaming, sharing or trashing** anything. The Drive connector can usually only modify
+files it created; if a change is refused, tell the owner rather than making copies.
+- Folder `srinivasan_resume`: `Resume_Original.pdf` (never modify), tailored résumé PDFs per company/role folder (Elip SWE,
+  insiderOne ML Small Models, insiderOne Python Backend, ETH Zurich SRF with motivation letter, HyperQuark LLM App Dev,
+  HyperQuark CV Research, Priberry CV). Older versions carry an `OUTDATED_vN_` prefix.
+- Project Bank (Google Doc, ID `1YVp6fAsCz74bvgWoLa6nuQUtUj9AoodWfcqAup3ibkE`): verified facts and metrics for every
+  project. **Use it as the source of truth** for résumé-related features and test fixtures, and never invent metrics.
+- Hacktoberfest certificate (Drive file `1ATj5EXmJLTL-UisRIiOUBL1IFvLpT07t`, shared as anyone-with-link).
+- For the résumé-parser eval, the tailored PDFs are good real inputs. Label them in `eval/resume/`, but **do not commit
+  the owner's résumés or their extracted text to this public repo**: keep them in a gitignored `eval/resume/private/`
+  folder and commit only the scoring code plus synthetic samples.
+
 ## Other projects (context, mostly done; don't redo)
 - **Résumés:** LaTeX generator (XeLaTeX, Kerning=Off) with 8 tailored versions plus an ETH Zurich motivation letter, in the
   owner's Drive `srinivasan_resume` folder. `Resume_Original.pdf` must stay untouched. Rules: no em/en dashes, no AI-sounding
@@ -103,3 +130,5 @@ small labelled eval for each step, in the same plain style (no new heavy depende
 ## Log (append below; newest last; one line per change, with the agent's name)
 - 2026-12-04 Claude (claude.ai): InternRank built; live job-board sources; demo toggle; structured fields; user answers and
   misread reports; UI restyle; 34 tests passing. Handoff written.
+- 2026-12-04 Claude (claude.ai): pushed to GitHub `main`; handoff rewritten for Claude Code (clone steps, Drive, privacy
+  rules for a public repo). Next owner: Claude Code, starting with the real live run.
