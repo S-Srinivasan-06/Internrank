@@ -315,7 +315,7 @@ def get_resume():
 
 @app.post("/api/resume")
 async def upload_resume(request: Request):
-    """Body: the raw PDF or DOCX bytes. Header X-Filename: its name. Parsed here; nothing leaves this computer."""
+    """Body: the raw PDF or DOCX bytes. Header X-Filename: its name. Parsed here; the résumé never leaves this computer."""
     name = Path(request.headers.get("x-filename", "resume.pdf")).name[:120]
     if not name.lower().endswith((".pdf", ".docx")):
         raise HTTPException(422, "Upload a .pdf or .docx file.")

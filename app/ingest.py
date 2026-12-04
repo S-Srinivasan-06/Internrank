@@ -15,6 +15,7 @@ The same FIELDS table drives both the validator and the JSON Schema served at GE
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 from datetime import date, datetime, timezone
 from urllib.parse import urlsplit
@@ -74,8 +75,16 @@ def check_url(u: str) -> str | None:
     p = urlsplit(u)
     if p.scheme not in ("http", "https"):
         return f"scheme {p.scheme or '(none)'!r} is not allowed"
-    if not p.hostname or "." not in p.hostname:
+    host = (p.hostname or "").lower()
+    if not host or "." not in host:
         return "has no valid host name"
+    try:
+        ipaddress.ip_address(host)
+        return "is an IP address; send the posting's public web address"
+    except ValueError:
+        pass
+    if host.endswith((".local", ".lan", ".internal", ".localhost", ".home", ".corp", ".intranet")):
+        return "points at a private network name; send the posting's public web address"
     return None
 
 

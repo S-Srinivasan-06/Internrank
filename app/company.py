@@ -6,8 +6,8 @@ verify(): Verified / Unverified / Mismatch, with a reason for each check.
   - domain age from RDAP (rdap.org: the documented, free registration-data protocol that replaced WHOIS).
   - does the company's careers page link to the job board the posting came from (robots.txt is checked first).
   - does the posting's domain or board name match the company name.
-  - company registries (e.g. India's MCA): not checked. There is no documented public API to call, so the check
-    says so instead of scraping a portal.
+  - company registries (e.g. India's MCA): not checked. Registry lookup isn't implemented, and the check says so
+    rather than scraping a portal.
 open_roles(): every role on the company's board (from the same cached board fetch the search uses).
 research(): a short company profile where every sentence is a search-result snippet with its link (Brave key
   needed). With a Gemini key the snippets can be condensed, but a sentence is kept only if its quoted evidence
@@ -17,8 +17,10 @@ People: deliberately not collected. The UI only offers a button that opens a Lin
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
+import socket
 from datetime import datetime, timezone
 from urllib import robotparser
 from urllib.parse import urlsplit
@@ -35,6 +37,42 @@ BOARD_LINK = {"lever": "jobs.lever.co/{slug}", "greenhouse": "greenhouse.io/{slu
 TWO_LEVEL = {"co.in", "co.uk", "ac.in", "org.in", "net.in", "com.au", "co.jp", "com.sg", "edu.in", "gov.in"}
 GENERIC = {"inc", "ltd", "llc", "pvt", "private", "limited", "technologies", "technology", "labs", "ai", "the", "co",
            "corp", "company", "group", "software", "systems", "solutions", "fictional", "test"}
+
+
+RESOLVE = socket.getaddrinfo          # swapped in tests
+PRIVATE_SUFFIXES = (".local", ".lan", ".internal", ".localhost", ".home", ".corp", ".intranet")
+
+
+def is_public_host(host: str, resolve=None) -> bool:
+    """Only fetch from public internet domains. Posting URLs come from agents and the open web, so a URL pointing
+    at 192.168.x.x, localhost or a LAN name must never make this app send requests inside the owner's network."""
+    host = (host or "").lower().rstrip(".")
+    if not host or "." not in host or host.endswith(PRIVATE_SUFFIXES):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False                   # IP literals are never a company website
+    except ValueError:
+        pass
+    try:
+        addrs = {a[4][0] for a in (resolve or RESOLVE)(host, 443, proto=socket.IPPROTO_TCP)}
+    except OSError:
+        return False
+    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
+
+
+def fetch_same_site(client, domain: str, url: str, hops: int = 3):
+    """GET that follows redirects only while they stay on the same registrable domain (and a public host)."""
+    for _ in range(hops + 1):
+        r = net.get(client, f"site:{domain}", url, retries=0, follow_redirects=False)
+        if r.status_code not in (301, 302, 303, 307, 308):
+            return r
+        nxt = str(r.next_request.url) if r.next_request else r.headers.get("location", "")
+        host = urlsplit(nxt).hostname or ""
+        if registrable(host) != domain or not is_public_host(host):
+            return None                    # redirect leaves the company's site: stop
+        url = nxt
+    return None
 
 
 def registrable(host: str) -> str:
@@ -91,9 +129,11 @@ def domain_age(client, domain: str) -> dict:
 
 def allowed_by_robots(client, origin: str, url: str) -> bool:
     try:
-        r = net.get(client, f"site:{urlsplit(origin).hostname}", origin + "/robots.txt", retries=0)
+        r = fetch_same_site(client, urlsplit(origin).hostname, origin + "/robots.txt")
     except Exception:
         return False                     # can't read robots.txt: don't fetch
+    if r is None:
+        return False
     if r.status_code >= 400:
         return r.status_code in (404, 410)   # no robots.txt means no restriction
     rp = robotparser.RobotFileParser()
@@ -109,10 +149,10 @@ def careers_links_board(client, domain: str, board: dict) -> dict:
         if not allowed_by_robots(client, origin, url):
             return _check("Careers page", "unknown", f"{domain}'s robots.txt does not allow fetching {path}.", url)
         try:
-            r = net.get(client, f"site:{domain}", url, retries=0, follow_redirects=True)
+            r = fetch_same_site(client, domain, url)
         except Exception:
             continue
-        if r.status_code == 200 and needle in r.text.lower():
+        if r is not None and r.status_code == 200 and needle in r.text.lower():
             return _check("Careers page", "pass", f"{url} links to the {board['ats'].title()} board '{board['slug']}'.", url)
     return _check("Careers page", "unknown",
                   f"No link to {needle} found on {domain}/careers or /jobs (the page may load jobs with script).", origin)
@@ -123,6 +163,11 @@ def verify(listing: dict, client: httpx.Client | None = None) -> dict:
     board, domain = board_of(listing), company_domain(listing)
     names = name_tokens(listing.get("company"))
     checks = []
+    host = urlsplit(listing.get("url") or "").hostname or ""   # postings come from the web: fetch only public hosts
+    if domain and not is_public_host(host):
+        checks.append(_check("Company website", "unknown", f"Not checked: {host or 'the posting URL'} is not a public "
+                             "internet domain, so nothing was fetched from it."))
+        domain = None
     if domain:
         label = domain.split(".")[0]
         match = any(t in label or label in t for t in names)
@@ -132,18 +177,18 @@ def verify(listing: dict, client: httpx.Client | None = None) -> dict:
         checks.append(domain_age(client, domain))
         if board:
             checks.append(careers_links_board(client, domain, board))
-    elif board:
+    elif board and not checks:
         match = any(t in board["slug"].lower() or board["slug"].lower() in t for t in names)
         checks.append(_check("Name matches board", "pass" if match else "fail",
                              f"Posted on the {board['ats'].title()} board '{board['slug']}' for '{listing['company']}'.",
                              listing.get("url")))
         checks.append(_check("Company website", "unknown", "The posting is on a job-board host, so the company's own "
                              "website isn't known and isn't guessed."))
-    else:
+    elif not checks:
         checks.append(_check("Company website", "unknown", f"Posting is on {host_of(listing.get('url') or '')}, "
                              "which is not the employer's own site."))
-    checks.append(_check("Company registry", "unknown", "Not checked: registries such as India's MCA offer no "
-                         "documented public API to query."))
+    checks.append(_check("Company registry", "unknown", "Not checked: registry lookup (e.g. India's MCA) isn't "
+                         "implemented."))
     results = [c["result"] for c in checks]
     if any(c["result"] == "fail" and c["check"].startswith("Name matches") for c in checks):
         verdict = "Mismatch"

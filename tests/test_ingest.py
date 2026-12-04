@@ -163,6 +163,13 @@ def test_bad_items_are_reported_and_good_ones_still_land(api):
     assert count(st) == 4
 
 
+@pytest.mark.parametrize("url", ["http://192.168.1.10/job", "https://printer.local/x", "http://[::1]/x"])
+def test_private_network_urls_are_refused(api, url):
+    client, st = api
+    r = post(client, batch([dict(posting("f14"), url=url)]))
+    assert r.status_code == 422 and r.json()["rejected_items"][0]["field"] == "url" and count(st) == 0
+
+
 def test_envelope_errors_name_the_field(api):
     client, st = api
     r = post(client, {"agent": "Dots Agent", "checked_at": "2026-12-04T09:00:00", "postings": [posting("f14")]})

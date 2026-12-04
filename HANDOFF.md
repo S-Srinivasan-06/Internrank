@@ -275,7 +275,7 @@ the ETH letter, and any ECG work (none found, so none claimed).
   (browser: 7 changes, all 200, no searches); "closes within N days" excludes closed postings; startup re-check once.
 - 2026-12-04 Claude Code: C3 done. `app/company.py`: Verified/Unverified/Mismatch (site/board name match, RDAP domain
   age, careers-page link to the board after robots.txt; no website guessed for ATS-hosted postings; MCA not checked:
-  no documented API), open roles from the board, cited research (Brave key needed; optional Gemini condense keeps a
+  not implemented), open roles from the board, cited research (Brave key needed; optional Gemini condense keeps a
   sentence only if its quote is in the snippet; tested with mocks only, no keys on this machine), people = links to
   the owner's own LinkedIn/Google search. Live: Stripe posting → Verified (stripe.com, registered 1995; careers page
   link "unknown", jobs load by script); Palantir (Lever) → Unverified (website not guessed). Background job + 1-week cache.
@@ -286,3 +286,8 @@ the ETH letter, and any ECG work (none found, so none claimed).
   `--char-3` darkened for contrast. Lighthouse 12.8.2 desktop on localhost: Performance 100, Accessibility 100 (was 96
   before the contrast fix), Best Practices 100. `docs/SCALING.md` has what's built and the 100× upgrade path.
   148 tests pass. Next: D (ARCHITECTURE.md, DESIGN_QA.md).
+- 2026-12-04 Claude Code: SSRF fix: company checks fetch only public internet domains (IP literals, private DNS
+  answers, LAN names refused; redirects off the company's domain not followed); ingest refuses IP/LAN posting URLs.
+  Privacy tooltip corrected (opening a listing contacts rdap.org and the company's site). Registry wording: "not
+  implemented" (the "no documented API" claim was never verified). SCALING.md: Inbox filtering is in Python, brotli not
+  done, changes cursor has 1 s resolution. 157 tests pass. **Owner to confirm the filters reading before D.**

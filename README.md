@@ -73,7 +73,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 ## Company checks (on each listing)
 
 Run in the background and cached for a week per company (`app/company.py`):
-- **Verified / Unverified / Mismatch**, with the reasons: does the posting's site or job board match the company name; how old is the domain (RDAP); does the company's careers page link to the job board (robots.txt is checked first). When a posting is hosted on Lever, Greenhouse or Ashby, the company's own website isn't guessed. Registries such as India's MCA aren't checked: there's no documented public API.
+- **Verified / Unverified / Mismatch**, with the reasons: does the posting's site or job board match the company name; how old is the domain (RDAP); does the company's careers page link to the job board (robots.txt is checked first). When a posting is hosted on Lever, Greenhouse or Ashby, the company's own website isn't guessed. Registries such as India's MCA aren't checked (not implemented). Only public internet domains are ever fetched: a posting URL pointing at an IP address or a private network name is not contacted, and redirects off the company's site are not followed.
 - **Open roles** at the company, from its job board, internships first.
 - **What sources say**: search-result snippets with their links (needs a Brave key). With a Gemini key they can be condensed, but a sentence is kept only if its quote appears word for word in the snippet. With no key, nothing is shown.
 - **People**: InternRank doesn't collect or store anyone's profile, and doesn't scrape LinkedIn (privacy, and its terms forbid it). Two buttons open a LinkedIn or Google search for the company in your own browser.

@@ -8,7 +8,22 @@ from app import company, config, main
 from app.jobs import jobs
 from app.store import Store
 
-RDAP_OLD = {"events": [{"eventAction": "registration", "eventDate": "2001-05-01T00:00:00Z"}]}
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    """Test hosts (*.example) don't resolve; treat them as public, everything else as the real resolver would."""
+    def fake(host, port, proto=0):
+        if host.endswith(".example"):
+            return [(2, 1, 6, "", ("93.184.216.34", port))]
+        if host == "evil.example.net":
+            return [(2, 1, 6, "", ("10.0.0.5", port))]
+        raise OSError("no such host")
+    monkeypatch.setattr(company, "RESOLVE", fake)
+
+
+RDAP_OLD ={"events": [{"eventAction": "registration", "eventDate": "2001-05-01T00:00:00Z"}]}
 RDAP_NEW = {"events": [{"eventAction": "registration", "eventDate": "2026-11-01T00:00:00Z"}]}
 
 
@@ -61,6 +76,35 @@ def test_robots_disallow_means_no_fetch():
     v = company.verify(DIRECT, httpx.Client(transport=httpx.MockTransport(handler)))
     assert "/careers" not in fetched and "/jobs" not in fetched
     assert "robots.txt does not allow" in {x["check"]: x for x in v["checks"]}["Careers page"]["detail"]
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.10/jobs/1", "https://nas.lan/jobs", "https://evil.example.net/careers",
+                                 "http://[::1]/x", "https://intranet/jobs"])
+def test_private_hosts_are_never_fetched(url):
+    calls = []
+    def handler(req):
+        calls.append(str(req.url))
+        return httpx.Response(200, json=RDAP_OLD)
+    v = company.verify(DIRECT | {"url": url}, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert v["verdict"] == "Unverified" and v["domain"] is None
+    assert not [c for c in calls if "rdap.org" not in c]           # nothing fetched from the posting's host
+    assert any("not a public internet domain" in x["detail"] for x in v["checks"])
+
+
+def test_redirect_off_the_company_site_is_not_followed():
+    calls = []
+    def handler(req):
+        calls.append(f"{req.url.host}{req.url.path}")
+        if req.url.host == "rdap.org":
+            return httpx.Response(200, json=RDAP_OLD)
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if req.url.path == "/careers":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+        return httpx.Response(404)
+    v = company.verify(DIRECT, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert "127.0.0.1/admin" not in calls
+    assert {x["check"]: x for x in v["checks"]}["Careers page"]["result"] == "unknown"
 
 
 def test_ats_hosted_posting_never_guesses_a_website():
