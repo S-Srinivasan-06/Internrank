@@ -80,7 +80,10 @@ def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
         r = net.post(c, SOURCE, f"{API}/models/{model()}:generateContent", retries=1,
                      headers={"x-goog-api-key": key},
                      json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                           "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}})
+                           # Gemma 4 thinks by default, and the thinking ate the whole output budget in live tests
+                           # (4 Dec 2026). "minimal" answered in 0.9 s with no thought tokens.
+                           "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens,
+                                                "thinkingConfig": {"thinkingLevel": config.LLM_THINKING}}})
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code}: {_api_error(r)}")
         parts = r.json()["candidates"][0]["content"]["parts"]

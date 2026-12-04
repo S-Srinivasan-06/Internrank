@@ -16,7 +16,8 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip() or "gemma-4-26b-a4b-it"
 # Self-imposed caps: Google doesn't publish Gemma's per-model limits, so stay well under any plausible free tier.
 LLM_PER_MINUTE = int(os.getenv("LLM_PER_MINUTE", "10") or 10)
-LLM_PER_DAY = int(os.getenv("LLM_PER_DAY", "500") or 500)
+LLM_THINKING = os.getenv("LLM_THINKING", "minimal").strip() or "minimal"   # minimal | high
+LLM_PER_DAY =int(os.getenv("LLM_PER_DAY", "500") or 500)
 DB_PATH = os.getenv("DB_PATH", "internrank.db")
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
 # Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;
