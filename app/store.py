@@ -89,6 +89,9 @@ class Store:
         for col in ("agent", "ext_run_id", "checked_at"):   # ingest runs: who sent it, its run id, when it checked
             if col not in cols:
                 self.db.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
+        if "gone_at" not in {r["name"] for r in self.db.execute("PRAGMA table_info(listings)")}:
+            # set when a board's current list no longer has the posting (taken down, filled, expired)
+            self.db.execute("ALTER TABLE listings ADD COLUMN gone_at TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS runs_ext ON runs(agent, ext_run_id)")
 
     def ping(self) -> bool:
@@ -179,6 +182,19 @@ class Store:
                 q = f"SELECT canonical_url FROM listings WHERE canonical_url IN ({','.join('?' * len(chunk))})"
                 out |= {r["canonical_url"] for r in self.db.execute(q, chunk)}
         return out
+
+    def sync_board(self, source: str, present_canonical: set[str]) -> dict:
+        """A board just returned its full current list. Stored postings from that board that are not on it are
+        marked removed; any that came back are un-marked. Returns how many changed each way."""
+        now = now_iso()
+        with self.lock:
+            rows = self.db.execute("SELECT id, canonical_url, gone_at FROM listings WHERE source=?", (source,)).fetchall()
+            gone = [r["id"] for r in rows if r["canonical_url"] not in present_canonical and not r["gone_at"]]
+            back = [r["id"] for r in rows if r["canonical_url"] in present_canonical and r["gone_at"]]
+            self.db.executemany("UPDATE listings SET gone_at=? WHERE id=?", [(now, i) for i in gone])
+            self.db.executemany("UPDATE listings SET gone_at=NULL WHERE id=?", [(i,) for i in back])
+            self.db.commit()
+        return {"removed": len(gone), "back": len(back)}
 
     def touch_urls(self, canonical_urls) -> None:
         with self.lock:

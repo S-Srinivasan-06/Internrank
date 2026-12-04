@@ -78,6 +78,11 @@ Run in the background and cached for a week per company (`app/company.py`):
 - **What sources say**: search-result snippets with their links (needs a Brave key). With a Gemini key they can be condensed, but a sentence is kept only if its quote appears word for word in the snippet. With no key, nothing is shown.
 - **People**: InternRank doesn't collect or store anyone's profile, and doesn't scrape LinkedIn (privacy, and its terms forbid it). Two buttons open a LinkedIn or Google search for the company in your own browser.
 
+## Freshness and plain-word filters
+
+- **No stale results.** Every search asks each job board for its current list (an unchanged board answers 304 in a few bytes). If a board fails, its results are left out with a warning rather than shown from an old copy. A saved posting that its board no longer lists is marked **Taken down** and hidden from the Inbox (Filters → *Hide postings taken down*); in Applied it shows *Posting taken down*.
+- **Words in the search set filters for that search:** "remote", "on-site", "hybrid", "in India" or an Indian city, "abroad", "paid". The page shows *From your search: Remote only* with an **Ignore** link; your saved filters don't change.
+
 ## Speed and keys
 
 `/` search · `j` / `k` move · `o` or Enter open · Esc back · `?` help. The page refreshes the Inbox and Applied tabs when something changes (a cheap poll every 30 s, paused in a background tab). Static files are content-hashed and cached for a year. The **Status** section in Sources shows each source's success, latency and whether it is paused. Lighthouse (desktop, localhost): Performance 100, Accessibility 100, Best Practices 100. See [docs/SCALING.md](docs/SCALING.md) for what is built and what changes at 100× traffic.

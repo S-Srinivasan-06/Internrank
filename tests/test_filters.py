@@ -93,7 +93,8 @@ def test_changing_filters_never_hits_the_search_rate_limit(api):
     for i in range(10):                         # more than the search burst of 5
         assert client.put("/api/filters", json={"paid_only": i % 2 == 0}).status_code == 200
         r = client.post("/api/rerank", json={"ids": ids, "keywords": kws})
-        assert r.status_code == 200 and set(r.json()) == {"candidate_ids", "match", "needs_verification", "rejected"}
+        assert r.status_code == 200 and set(r.json()) == {"candidate_ids", "from_query", "match", "needs_verification",
+                                                          "rejected"}
     assert client.post("/api/rerank", json={"ids": ids, "keywords": []}).status_code == 422
 
 

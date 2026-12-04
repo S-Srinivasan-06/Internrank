@@ -48,7 +48,7 @@ def test_breaker_opens_after_three_failed_calls_and_skips_the_source():
     assert snap["breaker"] == "open" and 50 <= snap["retry_after_s"] <= 60 and snap["failed"] == 3
 
 
-def test_board_is_revalidated_with_its_etag(monkeypatch):
+def test_every_fetch_asks_the_board_and_reuses_the_body_only_on_304():
     seen = []
     def handler(req):
         seen.append(req.headers.get("if-none-match"))
@@ -57,22 +57,18 @@ def test_board_is_revalidated_with_its_etag(monkeypatch):
         return httpx.Response(200, json=LEVER_JOB, headers={"etag": 'W/"v1"'})
     p = BoardsProvider([{"ats": "lever", "slug": "acme"}], client(handler))
     first = p.fetch({"ats": "lever", "slug": "acme"})
-    t, leads, etag = sources._cache["lever:acme"]
-    sources._cache["lever:acme"] = (t - sources.CACHE_SECONDS - 1, leads, etag)     # pretend 15 min passed
-    second = p.fetch({"ats": "lever", "slug": "acme"})
+    second = p.fetch({"ats": "lever", "slug": "acme"})        # immediately again: no time-based reuse
     assert seen == [None, 'W/"v1"'] and second == first
     assert net.all_stats()["lever:acme"]["not_modified"] == 1
 
 
-def test_failing_board_serves_its_last_good_copy(monkeypatch):
+def test_a_failing_board_never_serves_an_old_copy(monkeypatch):
     monkeypatch.setattr(net.time, "sleep", lambda s: None)
     state = {"up": True}
     def handler(req):
         return httpx.Response(200, json=LEVER_JOB) if state["up"] else httpx.Response(502)
     p = BoardsProvider([{"ats": "lever", "slug": "acme"}], client(handler))
-    p.fetch({"ats": "lever", "slug": "acme"})
-    t, leads, etag = sources._cache["lever:acme"]
-    sources._cache["lever:acme"] = (t - sources.CACHE_SECONDS - 1, leads, etag)
+    assert p.search(["LLM"])                                    # the job is found while the board is up
     state["up"] = False
-    assert p.fetch({"ats": "lever", "slug": "acme"}) == leads
-    assert "using the copy from" in p.warnings[0]
+    p2 = BoardsProvider([{"ats": "lever", "slug": "acme"}], client(handler))
+    assert p2.search(["LLM"]) == [] and "HTTP 502" in p2.warnings[0]

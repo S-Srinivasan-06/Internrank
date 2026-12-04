@@ -155,6 +155,7 @@ class FiltersIn(BaseModel):
     exclude_words: str | None = Field(None, max_length=500)
     min_fit: int | None = Field(None, ge=0, le=100)
     hide_applied: bool | None = None
+    hide_removed: bool | None = None
     sort: Literal["relevance", "stipend", "deadline", "newest", "fit"] | None = None
 
 
@@ -164,7 +165,7 @@ def card(it: dict) -> dict:
                                    "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo",
                                    "matched_keywords", "snippet")} | {
         "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
-        "fit": it.get("fit"),
+        "fit": it.get("fit"), "gone_at": it.get("gone_at"),
         "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass" and c.get("active", True)]}
 
 
@@ -398,7 +399,11 @@ def _export() -> dict:
 
 @app.get("/api/applications")
 def list_applications(request: Request):
-    return etag_json(request, [tracker.with_flags(a) for a in store.applications()])
+    out = []
+    for a in store.applications():
+        it = store.listing(a["listing_id"]) if a["listing_id"] else None
+        out.append(tracker.with_flags(a) | {"listing_gone": bool(it and it.get("gone_at"))})
+    return etag_json(request, out)
 
 
 @app.post("/api/applications")
@@ -483,12 +488,14 @@ def do_search(body: SearchIn, request: Request):
     if limit := observe.limited("search", request):       # each search fans out to every board
         return limit
     exp = {"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
+    from_query = expand.intent(body.query)          # "remote sde in pune" -> remote + India, for this search only
     try:
-        res = engine.search(store, get_provider(), exp["keywords"], body.filters)
+        res = engine.search(store, get_provider(), exp["keywords"], body.filters | from_query)
     except Exception as e:
         raise HTTPException(502, f"Search provider error: {e}")
     return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": live_config(store)["demo"],
-            "warnings": res.get("warnings", []), "candidate_ids": res["candidate_ids"], **_ranked(res)}
+            "from_query": from_query, "warnings": res.get("warnings", []), "candidate_ids": res["candidate_ids"],
+            **_ranked(res)}
 
 
 def _ranked(res: dict) -> dict:
@@ -498,6 +505,7 @@ def _ranked(res: dict) -> dict:
 class RerankIn(BaseModel):
     ids: list[int] = Field(max_length=5000)
     keywords: list[str] = Field(min_length=1, max_length=30)
+    from_query: dict = {}       # filters read from the search words, kept until the user drops them
 
 
 @app.post("/api/rerank")
@@ -505,7 +513,8 @@ def rerank(body: RerankIn):
     """Re-apply your filters and sort to the last search's results. No source is contacted, so it is not rate
     limited: changing a filter never costs a search."""
     ids = [i for i in body.ids if store.listing(i)]
-    return {"candidate_ids": ids, **_ranked(engine.rank(store, ids, body.keywords))}
+    fq = {k: v for k, v in body.from_query.items() if k in filters.DEFAULTS}
+    return {"candidate_ids": ids, "from_query": fq, **_ranked(engine.rank(store, ids, body.keywords, fq))}
 
 
 @app.get("/api/listing/{lid}")

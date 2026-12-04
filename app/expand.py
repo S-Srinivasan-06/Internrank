@@ -11,7 +11,9 @@ from . import config
 
 STOP = {"i", "want", "a", "an", "the", "for", "in", "on", "of", "to", "and", "with", "looking", "find", "me",
         "some", "any", "role", "roles", "job", "jobs", "position", "positions", "remote", "paid", "work",
-        "working", "please", "that", "is", "are", "internships", "internship", "intern", "interns"}
+        "working", "please", "that", "is", "are", "internships", "internship", "intern", "interns",
+        # filter words: handled by intent(), not matched as text
+        "wfh", "home", "onsite", "site", "office", "hybrid", "unpaid", "stipend", "abroad", "overseas"}
 
 # concept pattern -> related search phrases
 SYNONYMS = [
@@ -29,6 +31,35 @@ SYNONYMS = [
     (r"full.?stack", ["full stack intern", "software engineering intern"]),
 ]
 MAX_KEYWORDS = 6
+
+
+INDIA_PLACES = r"india|bangalore|bengaluru|hyderabad|pune|mumbai|delhi|new delhi|gurgaon|gurugram|noida|chennai|" \
+               r"kolkata|bhubaneswar|ahmedabad|jaipur|kochi|chandigarh|indore|coimbatore"
+INTENT = [  # words in the query -> a filter for this search only
+    (r"\b(remote|wfh|work from home|from home|anywhere)\b", {"work_mode": "remote"}),
+    (r"\b(on-?site|in[- ]office|in[- ]person|office based)\b", {"work_mode": "onsite"}),
+    (r"\bhybrid\b", {"work_mode": "hybrid"}),
+    (rf"\b(in |from )?({INDIA_PLACES})\b", {"country": "india"}),
+    (r"\b(abroad|overseas|international|outside india)\b", {"country": "outside_india"}),
+    (r"\b(paid|stipend)\b", {"paid_only": True}),
+    (r"\bunpaid\b", {"paid_only": False}),
+]
+
+
+def intent(query: str) -> dict:
+    """Filters the query asks for in plain words ("remote sde in bangalore, paid"). Applied to that search only;
+    the saved filters are not changed. "remote" used to be dropped as a filler word, so it did nothing."""
+    low, out = (query or "").lower(), {}
+    for pat, f in INTENT:
+        if re.search(pat, low):
+            for k, v in f.items():
+                out.setdefault(k, v)          # first mention wins ("remote, not hybrid")
+    if out.get("work_mode") == "remote" and out.get("country") == "india":
+        out.pop("country")                    # "remote in India" = remote roles open to India, judged by the rules
+        out["remote_india"] = True
+    if out.get("paid_only") is False:
+        out.pop("paid_only")
+    return out
 
 
 def literal(query: str) -> list[str]:

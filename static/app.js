@@ -72,7 +72,7 @@ function jobCard(j, kind) {
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}">
     ${avatar(j.company)}
     <div>
-      <h4>${esc(j.title)}</h4>
+      <h4>${esc(j.title)}</h4>${j.gone_at ? `<span class="tag gone" title="The job board stopped listing it ${esc(fmtDate(j.gone_at.slice(0, 10)))}">Taken down</span>` : ""}
       <div class="co">${esc(j.company)} <span class="host">· ${esc(j.source_host)}</span>${demoBadge(j)}</div>
       <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}</div>
       ${note}
@@ -116,7 +116,7 @@ function appliedView() {
   const rows = state.apps.map(a => `<div class="app-row${a.stale ? " stale" : ""}" data-aid="${a.id}">
       <div class="app-main"><b>${a.listing_id ? `<a href="#/job/${a.listing_id}">${esc(a.role)}</a>` : esc(a.role)}</b>
         <span class="co">${esc(a.company)}${a.applied_on ? ` · applied ${fmtDate(a.applied_on)}` : ""}</span>
-        ${a.stale ? `<span class="ghost" title="Applied, and no update for over 21 days">Ghosted?</span>` : ""}</div>
+        ${a.stale ? `<span class="ghost" title="Applied, and no update for over 21 days">Ghosted?</span>` : ""}${a.listing_gone ? `<span class="tag gone">Posting taken down</span>` : ""}</div>
       <select class="a-status" aria-label="Status">${STATUSES.map(s => `<option${s === a.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
       <input class="a-next" value="${esc(a.next_step || "")}" placeholder="Next step" maxlength="200" aria-label="Next step">
       <input class="a-date" type="date" value="${esc(a.next_date || "")}" aria-label="Next date">
@@ -174,6 +174,12 @@ function renderKeywords() {
   $("#kw-box").hidden = !state.keywords.length;
   $("#kw-source").textContent = { llm: "Expanded by Gemini", synonym_map: "Expanded with local synonyms",
                                   edited: "Edited by you" }[state.source] || "";
+  const fq = state.results.from_query || {};
+  const LABEL = { work_mode: { remote: "Remote only", onsite: "On-site only", hybrid: "Hybrid only" },
+                  country: { india: "In India", outside_india: "Abroad" } };
+  const bits = Object.entries(fq).map(([k, v]) => (LABEL[k] || {})[v] || { paid_only: "Paid only", remote_india: "Remote, open to India" }[k]).filter(Boolean);
+  $("#kw-intent").hidden = !bits.length;
+  $("#kw-intent").innerHTML = bits.length ? `From your search: <b>${bits.map(esc).join(" · ")}</b> <button type="button" class="link-btn" id="kw-intent-drop">Ignore</button>` : "";
   $("#kw-chips").innerHTML = state.keywords.map((k, i) =>
     `<span class="chip">${esc(k)}<button type="button" data-i="${i}" aria-label="Remove ${esc(k)}">${IC.x}</button></span>`).join("");
 }
@@ -312,7 +318,7 @@ async function showDetail(id) {
       <div>
         <div class="d-head">${avatar(j.company)}
           <div><span class="status-badge st-${j.status}">${statusLabel}</span>
-            <h1>${esc(j.title)}</h1>
+            <h1>${esc(j.title)}</h1>${j.gone_at ? `<p class="gone-note">Its job board stopped listing this posting on ${esc(fmtDate(j.gone_at.slice(0, 10)))}: it was probably filled or taken down.</p>` : ""}
             <div class="co">${esc(j.company)} <span class="host">· ${esc(j.location_summary)}</span>${demoBadge(j)}</div></div>
         </div>
         <div class="panel"><h2>${j.status === "rejected" ? "Why your filters hide it" : "Checks"}</h2>
@@ -484,7 +490,7 @@ async function saveFilters(body) {
     const r = await api("/api/filters", { method: "PUT", body });
     showFilters(r);
     if (state.query && state.results.candidate_ids) {     // re-rank what we have: no new search, no rate limit
-      const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords } });
+      const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, from_query: state.results.from_query || {} } });
       state.results = { ...state.results, ...rr }; render(true);
     }
     loadInbox();
@@ -503,6 +509,12 @@ $("#f-toggle").addEventListener("click", e => {      // narrow screens: the pane
   e.currentTarget.setAttribute("aria-expanded", open);
 });
 $("#f-original").addEventListener("click", () => saveFilters({ preset: "original" }));
+
+$("#kw-box").addEventListener("click", async e => {       // drop the filters read from the search words
+  if (e.target.id !== "kw-intent-drop" || !state.results.candidate_ids) return;
+  const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, from_query: {} } });
+  state.results = { ...state.results, ...rr }; renderKeywords(); render(true);
+});
 
 // ---------- résumé
 function resumeView(r) {
@@ -656,7 +668,19 @@ $("#brave-form").addEventListener("submit", async e => {
 });
 $("#brave-clear").addEventListener("click", () => saveSettings({ brave_key: "" }));
 
+// The page needs the app's server. Opened as a plain file, or with the server stopped, say so instead of doing nothing.
+function showOffline(e) {
+  const fileMode = location.protocol === "file:";
+  $("#list").innerHTML = `<div class="empty"><b>${fileMode ? "This page was opened as a file." : "Can't reach the InternRank server."}</b>
+    <p>Start it from the project folder, then open <a href="http://127.0.0.1:8000/">http://127.0.0.1:8000</a>:</p>
+    <pre class="cmd">.venv\\Scripts\\activate\nuvicorn app.main:app --port 8000</pre>
+    ${fileMode ? "" : `<p class="fine">${esc(e && e.message || "")}</p>`}</div>`;
+  $("#search-form").querySelector("button").disabled = true;
+}
+
 (async function init() {
+  if (location.protocol === "file:") return showOffline();
+  try { await api("/healthz"); } catch (e) { return showOffline(e); }
   applyStatus(await api("/api/status"));
   const s = state.status;
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");

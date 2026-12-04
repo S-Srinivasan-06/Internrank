@@ -120,8 +120,17 @@ def filter_items(store, items: list[dict], prefs: dict) -> tuple[list[dict], dic
 def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) -> dict:
     """Your saved filters plus any given for this search. Listings failing an active filter go to 'rejected'
     (shown as Filtered out) and are never ranked."""
-    p = prefs_of(store) | {k: v for k, v in (prefs or {}).items() if k in filters.DEFAULTS}
+    saved = prefs_of(store)
+    p = saved | {k: v for k, v in (prefs or {}).items() if k in filters.DEFAULTS}
     items = [store.listing(i) for i in ids]
+    rule_keys = [k for k in filters.DEFAULTS if k in filters.RULE_OF or k.startswith("min_stipend") or k in
+                 ("pay_stated_only", "strict")]
+    if any(p[k] != saved[k] for k in rule_keys):
+        # this search asks for a rule the saved filters don't have ("paid" in the query): re-check in memory only
+        profile = rule_profile(store)
+        for it in items:
+            it["eval"] = rules.evaluate(it["facts"], store.overrides(it["canonical_url"]), profile, p)
+            it["status"] = it["eval"]["status"]
     rejected = [i for i in items if i["status"] == "rejected"]
     kept, fits = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
     scores = store.bm25([i["id"] for i in kept], fts_query(keywords))
@@ -141,9 +150,20 @@ def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) 
     return out
 
 
+def sync_boards(store, provider) -> dict:
+    """Mark stored postings that their board no longer lists (filled or taken down) as removed."""
+    parts = getattr(provider, "parts", [provider])
+    out = {}
+    for p in parts:
+        for source, urls in getattr(p, "board_lists", {}).items():
+            out[source] = store.sync_board(source, {canonical_url(u) for u in urls})
+    return out
+
+
 def search(store, provider, keywords: list[str], filters=None, today=None) -> dict:
     leads = provider.search(keywords)
     ids = process(leads, store, provider.name == "demo", today)
+    sync_boards(store, provider)
     res = rank(store, ids, keywords, filters)
     res["candidate_ids"] = ids
     res["warnings"] = list(getattr(provider, "warnings", []))

@@ -25,10 +25,12 @@ DEFAULT_BOARDS = [  # slugs checked against the live APIs on 4 Dec 2026; edit th
 # Structured fields (salary range, workplace type, country, deadline) are passed through as
 # lead["structured"] and override the text patterns: see facts.apply_structured.
 INTERN_RE = re.compile(r"\bintern(ship)?s?\b|\bco-?op\b|\bapprentice(ship)?\b|\bresiden(cy|t)\b|\bfellowship\b|\btrainee\b", re.I)
-CACHE_SECONDS = 15 * 60
-# key -> (fetched_at, leads, etag). After CACHE_SECONDS the board is revalidated with If-None-Match: all three
-# board APIs answer 304 with an empty body when nothing changed (checked live on 4 Dec 2026: 0 bytes instead of
-# 5.9-15.4 MB). If a board fails, the last good copy is used and the warning says how old it is.
+# No time-based cache: a posting can be listed and taken down within minutes, so every search asks every board for
+# its current list. To keep that cheap, the last response's ETag is sent as If-None-Match: the board itself answers
+# 304 (empty body) when nothing changed, so freshness is confirmed by the source on every search (checked live on
+# 4 Dec 2026: 0 bytes instead of 5.9-15.4 MB). If a board fails, its results are left out with a warning; an old
+# copy is never shown as current.
+# key -> (fetched_at, leads, etag): kept only so a 304 can reuse the body the board says is unchanged.
 _cache: dict[str, tuple[float, list[dict], str | None]] = {}
 
 
@@ -152,7 +154,7 @@ URLS = {
 
 
 class BoardsProvider:
-    """Fetches each configured employer board (cached 15 min) and keeps internship postings
+    """Fetches each configured employer board fresh on every search (revalidated by ETag) and keeps internship postings
     that contain at least one search keyword."""
     name = "boards"
 
@@ -163,23 +165,15 @@ class BoardsProvider:
         self.use_cache = use_cache
         self.warnings: list[str] = []
         self.counts: dict[str, int] = {}
+        self.board_lists: dict[str, set[str]] = {}
 
     def fetch(self, b: dict) -> list[dict]:
         key = f"{b['ats']}:{b['slug']}"
         cached = _cache.get(key) if self.use_cache else None
-        if cached and time.time() - cached[0] < CACHE_SECONDS:
-            return cached[1]
         url, params, norm = URLS[b["ats"]]
         headers = {"If-None-Match": cached[2]} if cached and cached[2] else {}
-        try:
-            r = net.get(self.client, key, url.format(slug=b["slug"]), params=params, headers=headers)
-        except Exception as e:
-            if cached:   # stale-if-error: an old copy beats no results
-                self.warnings.append(f"{b.get('company') or b['slug']}: using the copy from "
-                                     f"{round((time.time() - cached[0]) / 60)} min ago ({e})")
-                return cached[1]
-            raise
-        if r.status_code == 304 and cached:
+        r = net.get(self.client, key, url.format(slug=b["slug"]), params=params, headers=headers)
+        if r.status_code == 304 and cached:      # the board confirms nothing changed since our copy
             _cache[key] = (time.time(), cached[1], cached[2])
             return cached[1]
         if r.status_code == 404:
@@ -199,6 +193,8 @@ class BoardsProvider:
             except Exception as e:
                 self.warnings.append(f"{label}: {e}")
                 continue
+            # the board's full current list: stored postings from this board that are missing get marked removed
+            self.board_lists[f"{b['ats'].title()} board: {b['slug']}"] = {l["url"] for l in leads}
             interns = [l for l in leads if INTERN_RE.search(l["title"]) or INTERN_RE.search(l.get("commitment") or "")]
             hits = [l for l in interns
                     if any(text_has(f"{l['title']} {l['text']}".lower(), fts_terms(k)) for k in keywords)]

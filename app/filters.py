@@ -37,6 +37,7 @@ DEFAULTS: dict = {
     "exclude_words": "",           # title or text must not contain any of these
     "min_fit": 0,                  # needs a résumé; 0 = off
     "hide_applied": False,
+    "hide_removed": True,          # postings their board no longer lists (filled or taken down)
     "sort": "relevance",           # relevance | stipend | deadline | newest | fit
 }
 ORIGINAL_RULES = DEFAULTS | {
@@ -68,7 +69,7 @@ def active_rules(prefs: dict) -> set[str]:
 
 def active_count(prefs: dict) -> int:
     p = merge(prefs)
-    return sum(1 for k, v in p.items() if k not in ("sort", "strict") and v != DEFAULTS[k])
+    return sum(1 for k, v in p.items() if k not in ("sort", "strict", "hide_removed") and v != DEFAULTS[k])
 
 
 def _words(s: str) -> list[str]:
@@ -122,6 +123,8 @@ def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int
     if p["min_fit"] and fit is not None and fit < p["min_fit"]:
         return False
     if p["hide_applied"] and item["id"] in applied:
+        return False
+    if p["hide_removed"] and item.get("gone_at"):
         return False
     return True
 

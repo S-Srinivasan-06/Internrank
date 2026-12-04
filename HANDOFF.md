@@ -291,3 +291,12 @@ the ETH letter, and any ECG work (none found, so none claimed).
   Privacy tooltip corrected (opening a listing contacts rdap.org and the company's site). Registry wording: "not
   implemented" (the "no documented API" claim was never verified). SCALING.md: Inbox filtering is in Python, brotli not
   done, changes cursor has 1 s resolution. 157 tests pass. **Owner to confirm the filters reading before D.**
+- 2026-12-04 Claude Code: owner: "searched remote sde and nothing happened". The app wasn't running (no listener on
+  :8000; index.html had been open as a file). Search itself worked (29 results) but "remote" was dropped as a stop
+  word, so results were mostly on-site. Now: query words set per-search filters (remote/on-site/hybrid, India or an
+  Indian city, abroad, paid), shown with an Ignore link; the page shows start instructions when it can't reach the
+  server. Live: "remote sde" → 2 remote matches (default boards have almost no remote SDE internships: a coverage gap).
+- 2026-12-04 Claude Code: owner: "no need for cache" (a posting can go up and down within minutes). Removed the 15-min
+  TTL and stale-if-error; every search revalidates every board by ETag (live repeat: 2.3 s, three 304s). Postings a
+  board stops listing get `gone_at` ("Taken down"), hidden by default, flagged in Applied. 162 tests pass.
+
