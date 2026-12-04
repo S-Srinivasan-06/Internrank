@@ -56,6 +56,14 @@ class Store:
             self.db.executescript(SCHEMA)
             self.db.commit()
 
+    def ping(self) -> bool:
+        """Cheap read-only liveness probe for /healthz."""
+        try:
+            with self.lock:
+                return self.db.execute("SELECT 1").fetchone()[0] == 1
+        except sqlite3.Error:
+            return False
+
     # --- settings (small JSON values: demo toggle, employer boards)
     def get_setting(self, key, default=None):
         with self.lock:

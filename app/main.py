@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -85,6 +85,14 @@ def card(it: dict) -> dict:
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/healthz")
+def healthz():
+    """Liveness for monitors: touches only the local database, never providers or keys."""
+    if store.ping():
+        return {"status": "ok", "database": "ok"}
+    return JSONResponse({"status": "error", "database": "unavailable"}, status_code=503)
 
 
 @app.get("/api/status")
