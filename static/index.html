@@ -25,10 +25,12 @@
       <span class="brand-name">InternRank</span>
     </a>
     <div class="top-actions">
-      <span id="mode-pill" class="mode" title="Calls the job boards (and Brave, if you add a key). Opening a listing also checks rdap.org and that company&#39;s own site. Your résumé never leaves this computer."></span>
-      <button id="open-resume" class="btn btn-sm" type="button">Résumé</button>
+      <button id="open-login" class="btn btn-sm" type="button" hidden>Sign in</button>
+      <button id="open-resume" class="btn btn-sm btn-primary" type="button" hidden>Upload r&eacute;sum&eacute;</button>
+      <button id="open-profile" class="btn btn-sm" type="button" hidden>Profile</button>
+      <a id="admin-link" class="btn btn-sm" href="/admin" hidden>Admin</a>
       <button id="open-sources" class="btn btn-sm" type="button">Sources</button>
-      <label class="switch" title="Use labelled demo listings instead of live sources"><input type="checkbox" id="demo-toggle"><span class="track"></span><span>Demo</span></label>
+      <label class="switch" data-local-only title="Use labelled demo listings instead of live sources"><input type="checkbox" id="demo-toggle"><span class="track"></span><span>Demo</span></label>
     </div>
   </div>
 </header>
@@ -36,14 +38,22 @@
 <main class="wrap">
   <section id="view-search">
     <div class="hero">
-      <h1>Search internships. <mark>Filter out</mark> what you can't take.</h1>
-      <p class="sub">Your filters run before ranking, so a strong keyword match never hides a deal-breaker.</p>
+      <h1>Find your next <mark>role.</mark></h1>
+      <span id="ai-search-label" class="ai-search-label" hidden>AI-assisted search</span>
       <form id="search-form" class="searchbar" autocomplete="off">
         <svg class="search-ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
         <button class="btn btn-primary" type="submit">Search</button>
+        <button class="btn" type="button" id="ask-btn" title="Ask a question; the answer cites postings">Ask</button>
       </form>
+      <details class="fine"><summary>Browse 100 starter searches</summary>
+        <label for="starter-query">Suggested search</label>
+        <select id="starter-query"><option value="">Choose a role</option></select>
+      </details>
+      <button id="reference-search" class="btn btn-sm" type="button">Browse reference list</button>
+      <p id="browse-note" class="fine" hidden>Showing available internships with your filters.</p>
       <p id="demo-banner" class="demo-note" hidden>Showing labelled demo listings. Switch Demo off to search live sources.</p>
+      <div id="ask-box" class="panel ask-box" hidden aria-live="polite"></div>
       <div id="kw-box" class="kw" hidden>
         <p id="kw-intent" class="kw-intent" hidden></p>
         <div id="kw-chips" class="chips"></div>
@@ -52,7 +62,7 @@
           <span id="kw-source" class="kw-source"></span>
           <span class="kw-btns">
             <button id="kw-rerun" class="link-btn" type="button">Re-run with these</button>
-            <button id="save-search" class="link-btn" type="button">Save search</button>
+            <button data-local-only id="save-search" class="link-btn" type="button">Save search</button>
           </span>
         </div>
       </div>
@@ -117,14 +127,25 @@
             <label class="switch" id="f-batch"><input type="checkbox" data-f="my_batch"><span class="track"></span><span>My graduation year</span></label>
           </details>
 
+          <details class="f-group"><summary>Schedule and duration</summary>
+            <label class="field"><span class="field-label">Schedule</span>
+              <select data-f="schedule"><option value="any">Any</option><option value="full_time">Full-time</option>
+              <option value="part_time">Part-time</option></select></label>
+            <label class="field"><span class="field-label">Duration</span>
+              <select data-f="duration_months" data-num><option value="0">Any</option><option value="2">2 months</option>
+              <option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
+          </details>
           <details class="f-group"><summary>Dates</summary>
+            <label class="field"><span class="field-label">Application opening</span>
+              <select data-f="opening"><option value="any">Any</option><option value="opened">Opening date passed</option>
+              <option value="upcoming">Opens later</option></select></label>
             <label class="field"><span class="field-label">Closes within</span>
               <select data-f="deadline_within_days" data-num><option value="0">Any time</option><option value="7">7 days</option>
                 <option value="14">14 days</option><option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></label>
             <label class="switch"><input type="checkbox" data-f="hide_no_deadline"><span class="track"></span><span>Hide postings with no deadline</span></label>
             <label class="switch" title="Postings their job board no longer lists: filled or taken down"><input type="checkbox" data-f="hide_removed"><span class="track"></span><span>Hide postings taken down</span></label>
-            <label class="field"><span class="field-label">First seen</span>
-              <select data-f="posted_within_days" data-num><option value="0">Any time</option><option value="1">Last 24 hours</option>
+            <label class="field"><span class="field-label">Date posted</span>
+              <select data-f="posted_within_days" data-num><option value="0">Any time</option><option value="1">Today</option>
                 <option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
           </details>
 
@@ -160,14 +181,19 @@
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="match" role="tab">Matches <span class="count" id="c-match">0</span></button>
           <button class="tab" data-tab="needs_verification" role="tab">To verify <span class="count" id="c-verify">0</span></button>
-          <button class="tab" data-tab="inbox" role="tab">Inbox <span class="count" id="c-inbox">0</span></button>
-          <button class="tab" data-tab="applied" role="tab">Applied <span class="count" id="c-applied">0</span></button>
-          <button class="tab" data-tab="saved" role="tab">Saved <span class="count" id="c-saved">0</span></button>
+          <button class="tab" data-local-only data-tab="inbox" role="tab">Inbox <span class="count" id="c-inbox">0</span></button>
+          <button class="tab" data-local-only data-tab="applied" role="tab">Applied <span class="count" id="c-applied">0</span></button>
+          <button class="tab" data-local-only data-tab="saved" role="tab">Saved <span class="count" id="c-saved">0</span></button>
           <span class="tab-ink" aria-hidden="true"></span>
         </nav>
         <p id="tab-help" class="tab-help"></p>
         <div id="warnings" class="warnings" hidden></div>
         <div id="list" class="list"></div>
+        <nav id="search-pages" aria-label="Search results pages" hidden>
+          <button id="page-previous" class="btn btn-sm" type="button">Previous</button>
+          <span id="page-position" aria-live="polite"></span>
+          <button id="page-next" class="btn btn-sm" type="button">Next</button>
+        </nav>
         <div id="rejected-wrap" hidden>
           <h3 class="section-h">Filtered out <span class="muted">failed one of your filters, never ranked</span></h3>
           <div id="rejected" class="list"></div>
@@ -185,7 +211,7 @@
     <h3>Employer job boards <span class="muted">no key needed</span></h3>
     <p class="fine">Public job-board APIs from Greenhouse, Lever and Ashby. The slug is in the careers URL, e.g. jobs.lever.co/<b>palantir</b>. Every search asks each board for its current list; an unchanged board answers in a few bytes.</p>
     <ul id="board-list" class="board-list"></ul>
-    <form id="board-add" class="board-add" autocomplete="off">
+    <form data-local-only id="board-add" class="board-add" autocomplete="off">
       <select id="b-ats" aria-label="Board type"><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option></select>
       <input id="b-slug" placeholder="slug" required pattern="[A-Za-z0-9._\-]+" aria-label="Board slug">
       <input id="b-company" placeholder="Company name" aria-label="Company name">
@@ -193,14 +219,25 @@
     </form>
   </section>
   <section class="sheet-sec">
-    <h3>Brave Search <span class="muted">optional, wider web coverage</span></h3>
-    <p class="fine">Saved only to <code>.env</code> on this computer and never shown again. Free key: brave.com/search/api.</p>
-    <form id="brave-form" class="board-add" autocomplete="off">
+    <h3>Public job feeds <span class="muted">no key needed</span></h3>
+    <p class="fine"><a href="https://remotive.com/" target="_blank" rel="noopener">Remotive</a>,
+      <a href="https://www.arbeitnow.com/" target="_blank" rel="noopener">Arbeitnow</a>,
+      <a href="https://jobicy.com/" target="_blank" rel="noopener">Jobicy</a> and
+      <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News</a> add internship leads.
+      Remotive and Jobicy publish delayed feeds. Follow the original listing link to confirm availability.</p>
+  </section>
+  <section class="sheet-sec">
+    <h3>Web search <span class="muted">optional</span></h3>
+    <p class="fine">Set <code>SEARXNG_URL</code> in <code>.env</code> to use your own SearXNG instance for job leads and cited company research.</p>
+    <p id="searx-state" class="fine"></p>
+    <h4 data-local-only>Brave Search</h4>
+    <p data-local-only class="fine">A saved API key enables Brave. The key stays in <code>.env</code> on this computer.</p>
+    <form data-local-only id="brave-form" class="board-add" autocomplete="off">
       <input id="brave-key" type="password" placeholder="Paste API key" aria-label="Brave API key">
       <button class="btn btn-sm btn-primary">Save</button>
       <button id="brave-clear" type="button" class="btn btn-sm btn-quiet">Remove</button>
     </form>
-    <p id="brave-state" class="fine"></p>
+    <p data-local-only id="brave-state" class="fine"></p>
   </section>
   <section class="sheet-sec">
     <h3>Status <span class="muted">since the app started</span></h3>
@@ -208,19 +245,45 @@
   </section>
 </dialog>
 
-<dialog id="resume-sheet" class="sheet">
-  <form method="dialog" class="sheet-head"><h2>Résumé</h2><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6"/></svg></button></form>
+<dialog id="login-sheet" class="sheet account-sheet" aria-labelledby="login-title">
+  <form method="dialog" class="sheet-head"><h2><span id="login-title">Sign in</span></h2><button class="icon-btn" aria-label="Close">&times;</button></form>
   <section class="sheet-sec">
-    <p class="fine">Read on this computer and saved in <code>data/resume/</code>. It adds a skills fit and an ATS check to each listing, and lets the <b>My graduation year</b> filter work when a posting names graduation years.</p>
-    <form id="resume-form" class="board-add">
-      <input id="resume-file" type="file" accept=".pdf,.docx" aria-label="Résumé file (PDF or DOCX)" required>
-      <button class="btn btn-sm btn-primary">Read it</button>
+    <form id="account-form" class="credential-form">
+      <label for="account-email">Email</label>
+      <input id="account-email" name="email" type="email" autocomplete="username" required>
+      <label for="account-password">Password</label>
+      <div class="password-field">
+        <input id="account-password" name="password" type="password" autocomplete="current-password" required>
+        <button id="password-toggle" class="link-btn" type="button" aria-controls="account-password">Show</button>
+      </div>
+      <p id="password-help" class="fine" hidden>Use at least 8 characters.</p>
+      <p id="account-message" role="status" hidden></p>
+      <button id="account-submit" class="btn btn-primary" type="submit">Sign in</button>
+      <button id="account-mode" class="link-btn" type="button">Create an account</button>
     </form>
   </section>
-  <section id="resume-out" class="sheet-sec"></section>
+</dialog>
+<dialog id="upload-sheet" class="sheet account-sheet" aria-labelledby="upload-title">
+  <form method="dialog" class="sheet-head"><h2><span id="upload-title">Upload r&eacute;sum&eacute;</span></h2><button class="icon-btn" aria-label="Close">&times;</button></form>
+  <section class="sheet-sec">
+    <form id="resume-form" class="credential-form">
+      <label for="resume-file">R&eacute;sum&eacute; file</label>
+      <input id="resume-file" type="file" accept=".pdf,.docx" aria-describedby="resume-formats" required>
+      <p id="resume-formats" class="fine">PDF or DOCX</p>
+      <p id="upload-message" role="status" hidden></p>
+      <button class="btn btn-primary" type="submit">Upload</button>
+    </form>
+  </section>
+</dialog>
+<dialog id="resume-sheet" class="sheet" aria-labelledby="profile-title">
+  <form method="dialog" class="sheet-head"><h2><span id="profile-title">Profile</span></h2><button class="icon-btn" aria-label="Close">&times;</button></form>
+  <section class="sheet-sec profile-actions">
+    <button id="profile-upload" class="btn btn-sm btn-primary" type="button">Upload r&eacute;sum&eacute;</button>
+    <button id="account-logout" class="btn btn-sm" type="button" hidden>Sign out</button>
+  </section>
+  <section id="resume-out" class="sheet-sec" role="status"></section>
 </dialog>
 
-<footer class="wrap foot">Runs on this computer. Results are leads: confirm on the original posting.</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

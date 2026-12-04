@@ -1,5 +1,9 @@
 // InternRank front end: plain JS, no build step.
 const $ = (s, el = document) => el.querySelector(s);
+function discoverySource(listing) {
+  return ["Remotive", "Arbeitnow", "Jobicy", "Hacker News", "SearXNG"].includes(listing.source) ? listing.source : "";
+}
+
 const state = { query: "", keywords: [], source: "", results: { match: [], needs_verification: [], rejected: [] },
                 tab: "match", saved: [], status: null, newIds: new Set(),
                 inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null };
@@ -15,22 +19,30 @@ const IC = {
   info: svg('<circle cx="6" cy="3.2" r=".35" fill="currentColor"/><path d="M6 5.4v3.8"/>'),
 };
 IC.x = IC.fail;
+let accessToken = "";
+let resumeIntent = 0;
+const authorization = () => accessToken ? { Authorization: "Bearer " + accessToken } : {};
+
 const api = async (path, opts = {}) => {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
+  const r = await fetch(path, { headers: { "Content-Type": "application/json", ...authorization() }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (!r.ok) { const d = (await r.json().catch(() => ({}))).detail;
-    throw new Error(Array.isArray(d) ? d.map(x => `${x.loc.at(-1)}: ${x.msg}`).join("; ") : d || r.statusText); }
+    const error = new Error(Array.isArray(d) ? d.map(x => `${x.loc.at(-1)}: ${x.msg}`).join("; ") : d || r.statusText);
+    error.status = r.status;
+    throw error;
+  }
   return r.json();
 };
 const STOP = new Set("i want a an the for in on of to and with looking find me some any role roles job jobs position positions remote paid work working please that is are internships internship intern interns".split(" "));
-// Same rule as the server: every non-stopword term starts a word in the text.
+// Same rule as the server: every non-stopword term starts a word in the text; short ones must be whole words.
+const EXACT_TERMS = new Set(["ai", "ml", "cv", "nlp", "llm", "java", "go", "r"]);
 const kwHit = (kw, blob) => { const t = (kw.toLowerCase().match(/[a-z0-9]+/g) || []).filter(x => !STOP.has(x));
-  return t.length > 0 && t.every(x => new RegExp("\\b" + x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(blob)); };
+  return t.length > 0 && t.every(x => new RegExp("\\b" + x + (EXACT_TERMS.has(x) ? "\\b" : "")).test(blob)); };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const toast = msg => { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); };
 // Search sends no filters of its own: the server uses the ones saved from the Filters panel.
-const filters = () => ({});
+const filters = () => state.status?.hosted ? state.filters : {};
 
 const avatar = name => {
   const clean = name.replace(/\(.*?\)/g, "").trim();
@@ -69,12 +81,12 @@ function jobCard(j, kind) {
   if (kind === "match" && (j.matched_keywords || []).length) note = `<div class="note">Matched ${j.matched_keywords.map(esc).join(", ")}</div>`;
   if (kind === "needs_verification") note = `<div class="note verify">Confirm: ${j.reasons.map(r => esc(r.rule).toLowerCase()).join(", ")}</div>`;
   if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
-  return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}">
+  return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}" data-url="${esc(j.url)}">
     ${avatar(j.company)}
     <div>
       <h4>${esc(j.title)}</h4>${j.gone_at ? `<span class="tag gone" title="The job board stopped listing it ${esc(fmtDate(j.gone_at.slice(0, 10)))}">Taken down</span>` : ""}
-      <div class="co">${esc(j.company)} <span class="host">· ${esc(j.source_host)}</span>${demoBadge(j)}</div>
-      <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}</div>
+      <div class="co">${esc(j.company)} <span class="host">· ${esc(discoverySource(j) || j.source_host)}</span>${demoBadge(j)}</div>
+      <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}${j.published_at ? `<span class="tag">Posted ${esc(fmtDate(j.published_at.slice(0, 10)))}</span>` : ""}${j.opens_at ? `<span class="tag">Opens ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>` : ""}${j.reference_lead ? '<span class="tag">Reference lead &middot; check availability</span>' : ""}</div>
       ${note}
     </div>
     <div class="job-side">${isNew}<span class="arrow">${ARROW}</span></div>
@@ -133,31 +145,42 @@ async function patchApp(aid, body) {
 }
 function render(quiet = false) {
   const r = state.results;
-  $("#c-match").textContent = r.match.length;
-  $("#c-verify").textContent = r.needs_verification.length;
+  $("#c-match").textContent = r.totals?.match ?? r.match.length;
+  $("#c-verify").textContent = r.totals?.needs_verification ?? r.needs_verification.length;
   $("#c-saved").textContent = state.saved.length;
   $("#c-inbox").textContent = state.inbox.total;
   $("#c-applied").textContent = state.apps.length;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
-  $("#tab-help").textContent = HELP[state.tab];
+  const total = r.totals?.[state.tab];
+  const shown = Math.min(r[state.tab]?.length || 0, 50);
+  $("#tab-help").textContent = total > shown ? "Showing " + shown + " of " + total + " from configured sources." : HELP[state.tab];
   const w = ["match", "needs_verification"].includes(state.tab) ? (state.warnings || []) : [];
   $("#warnings").hidden = !w.length;
   $("#warnings").innerHTML = w.length ? `<b>Some sources failed</b> (others still searched): ${w.map(esc).join(" · ")}` : "";
   moveInk();
   const list = $("#list");
   if (!quiet) { list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter"); }
+  $("#search-pages").hidden = true;
   const views = { saved: savedView, inbox: inboxView, applied: appliedView };
   if (views[state.tab]) {
     list.innerHTML = views[state.tab]();
     $("#rejected-wrap").hidden = true;
     return;
   }
-  const items = r[state.tab];
+  const pages = Math.max(1, Math.ceil(r[state.tab].length / 50));
+  state.page = Math.min(state.page || 1, pages);
+  const start = (state.page - 1) * 50;
+  const items = r[state.tab].slice(start, start + 50);
+  $("#search-pages").hidden = pages < 2;
+  $("#page-previous").disabled = state.page === 1;
+  $("#page-next").disabled = state.page === pages;
+  $("#page-position").textContent = "Page " + state.page + " of " + pages;
+  if (total > 50) $("#tab-help").textContent = "Showing " + (start + 1) + "-" + (start + items.length) + " of " + total + ".";
   list.innerHTML = items.length ? items.map(j => jobCard(j, state.tab)).join("")
     : `<div class="empty">${state.query ? "Nothing here for this search." : "Search above to see ranked internships."}</div>`;
-  const showRej = $("#show-rejected").checked && state.tab === "match" && r.rejected.length;
+  const showRej = $("#show-rejected").checked && state.tab === "match" && r.rejected.length > start;
   $("#rejected-wrap").hidden = !showRej;
-  if (showRej) $("#rejected").innerHTML = r.rejected.map(j => jobCard(j, "rejected")).join("");
+  if (showRej) $("#rejected").innerHTML = r.rejected.slice(start, start + 50).map(j => jobCard(j, "rejected")).join("");
 }
 
 // placeholder cards with the same shape as real ones, so the page doesn't jump when results arrive
@@ -171,9 +194,9 @@ function moveInk() {
 window.addEventListener("resize", moveInk);
 document.fonts && document.fonts.ready.then(moveInk);
 function renderKeywords() {
-  $("#kw-box").hidden = !state.keywords.length;
-  $("#kw-source").textContent = { llm: `Read by ${state.results.model || "the model"} (keywords and filters)`,
-                                  synonym_map: "Expanded with local synonyms", edited: "Edited by you" }[state.source] || "";
+  $("#kw-box").hidden = !state.keywords.length && !Object.keys(state.results.from_query || {}).length;
+  $("#kw-source").textContent = (state.results.semantic ? "Searched by words and meaning. " : "") + ({ llm: "AI-expanded keywords and filters",
+                                  synonym_map: "Expanded with local synonyms", edited: "Edited by you" }[state.source] || "");
   const fq = state.results.from_query || {};
   const LABEL = { work_mode: { remote: "Remote only", onsite: "On-site only", hybrid: "Hybrid only" },
                   country: { india: "In India", outside_india: "Abroad" } };
@@ -184,20 +207,30 @@ function renderKeywords() {
     `<span class="chip">${esc(k)}<button type="button" data-i="${i}" aria-label="Remove ${esc(k)}">${IC.x}</button></span>`).join("");
 }
 
-async function runSearch(keywords) {
-  const q = $("#q").value.trim();
+let searchRequest = 0;
+async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) {
+  const q = referenceOnly ? "Reference list" : $("#q").value.trim();
   if (!q) return;
+  const token = accessToken;
+  const requestId = ++searchRequest;
   state.query = q;
+  $("#browse-note").hidden = true;
   $("#list").innerHTML = skeletonRows(4);
   $("#list").setAttribute("aria-busy", "true");
   try {
-    const res = await api("/api/search", { method: "POST", body: { query: q, keywords, filters: filters() } });
+    const res = await api("/api/search", { method: "POST", body: { query: q, keywords, filters: filters(), ignore_intent: ignoreIntent, reference_only: referenceOnly, snapshot: true } });
+    if (token !== accessToken || requestId !== searchRequest) return;
+    state.page = 1;
     state.keywords = res.keywords; state.source = res.expansion_source;
+    $("#browse-note").textContent = referenceOnly ? "Reference list. Check availability at the source." : "Showing available listings with your filters.";
+    $("#browse-note").hidden = !res.browse;
     state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
     if (state.tab === "saved") state.tab = "match";
     $("#list").removeAttribute("aria-busy");
     renderKeywords(); render();
   } catch (e) {
+    if (token !== accessToken || requestId !== searchRequest) return;
+    $("#list").removeAttribute("aria-busy");
     state.results = { match: [], needs_verification: [], rejected: [] }; state.warnings = [];
     render();
     $("#list").innerHTML = `<div class="empty">${esc(e.message.replace(/^Search provider error: /, ""))}
@@ -249,6 +282,14 @@ async function answer(rule, value) {
 
 // ---------- keyboard: / search, j/k move, o or Enter open, Esc back, ? help. Never while typing in a field.
 state.sel = -1;
+function openCard(card) {
+  if (state.status?.hosted) {
+    if (/^https?:\/\//i.test(card.dataset.url)) window.open(card.dataset.url, "_blank", "noopener");
+    return;
+  }
+  location.hash = `#/job/${card.dataset.id}`;
+}
+
 function visibleCards() { return [...document.querySelectorAll("#list .job:not(.skel-card), #rejected .job")].filter(c => c.offsetParent); }
 function selectCard(i) {
   const cards = visibleCards(); if (!cards.length) return;
@@ -267,7 +308,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "/") { e.preventDefault(); if (onDetail) location.hash = "#/"; $("#q").focus(); $("#q").select(); }
   else if (!onDetail && (e.key === "j" || e.key === "k")) { e.preventDefault(); selectCard(state.sel + (e.key === "j" ? 1 : -1)); }
   else if (!onDetail && (e.key === "o" || e.key === "Enter") && state.sel >= 0) {
-    const c = visibleCards()[state.sel]; if (c) location.hash = `#/job/${c.dataset.id}`;
+    const c = visibleCards()[state.sel]; if (c) openCard(c);
   }
   else if (onDetail && e.key === "o") { const a = $("#view-detail .btn-primary[href]"); if (a) window.open(a.href, "_blank", "noopener"); }
   else if (onDetail && e.key === "Escape") location.hash = "#/";
@@ -338,7 +379,7 @@ async function showDetail(id) {
         <dt>Deadline</dt><dd>${j.deadline ? fmtDate(j.deadline) : "Not stated"}</dd>
         <dt>Start</dt><dd>${esc(start)}</dd>
         <dt>Visa</dt><dd>${f.visa.support === true ? "Supported" : f.visa.support === false ? "Not supported" : "Not stated"}</dd>
-        <dt>Source</dt><dd>${esc(srcType)}</dd>
+        <dt>Source</dt><dd>${esc(discoverySource(j) || srcType)}</dd>
         <dt>First seen</dt><dd>${new Date(j.first_seen).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</dd>
       </dl><a class="btn btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener">Open original posting ${ARROW}</a>
       ${j.application ? `<a class="btn mark-applied done" href="#/" data-goto="applied">Tracked · ${esc(j.application.status)}</a>`
@@ -383,6 +424,15 @@ function savedView() {
 async function loadSaved() { state.saved = await api("/api/saved"); render(); }
 
 // ---------- events
+$("#reference-search").onclick = () => runSearch(null, true, true);
+function changeSearchPage(step) {
+  state.page += step;
+  state.sel = -1;
+  render();
+  if (!$("#search-pages").hidden) $(".results").scrollIntoView({ block: "start" });
+}
+$("#page-previous").onclick = () => changeSearchPage(-1);
+$("#page-next").onclick = () => changeSearchPage(1);
 $("#search-form").addEventListener("submit", e => { e.preventDefault(); runSearch(null); });
 $("#kw-rerun").addEventListener("click", () => runSearch(state.keywords));
 $("#kw-chips").addEventListener("click", e => {
@@ -397,11 +447,11 @@ $("#save-search").addEventListener("click", async () => {
   await api("/api/saved", { method: "POST", body: { name, query: state.query, keywords: state.keywords, filters: filters(), schedule_time: state.status.schedule_time } });
   await loadSaved(); toast("Saved · runs daily at " + state.status.schedule_time + " IST");
 });
-document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; state.sel = -1; render(); }));
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; state.page = 1; state.sel = -1; render(); }));
 $("#show-rejected").addEventListener("change", render);
 $("#list").addEventListener("click", async e => {
   const card = e.target.closest(".job");
-  if (card) { location.hash = `#/job/${card.dataset.id}`; return; }
+  if (card) { openCard(card); return; }
   if (e.target.id === "inbox-more") { e.target.textContent = "Loading…"; return loadInbox(true); }
   const row = e.target.closest(".app-row");
   if (row && e.target.classList.contains("a-del")) {
@@ -448,11 +498,11 @@ $("#list").addEventListener("change", async e => {
   if (e.target.classList.contains("s-time")) await api(`/api/saved/${sid}`, { method: "PATCH", body: { schedule_time: e.target.value } });
   await loadSaved();
 });
-$("#rejected").addEventListener("click", e => { const c = e.target.closest(".job"); if (c) location.hash = `#/job/${c.dataset.id}`; });
+$("#rejected").addEventListener("click", e => { const c = e.target.closest(".job"); if (c) openCard(c); });
 
 function route() {
   const m = location.hash.match(/^#\/job\/(\d+)/);
-  if (m) showDetail(+m[1]);
+  if (m && !state.status?.hosted) showDetail(+m[1]);
   else {
     $("#view-detail").hidden = true; $("#view-search").hidden = false; render();
     if (state.dirty && state.query) { state.dirty = false; runSearch(state.keywords); }
@@ -462,6 +512,7 @@ window.addEventListener("hashchange", route);
 
 // ---------- filters panel (saved on the server, so search, Inbox, saved searches and agents all use them)
 function showFilters(r) {
+  state.filterSettings = r;
   state.filters = r.filters;
   const form = $("#filters");
   form.querySelectorAll("[data-f]").forEach(el => {
@@ -475,6 +526,12 @@ function showFilters(r) {
   for (const id of ["#f-count", "#f-count-m"]) { $(id).textContent = r.active; $(id).classList.toggle("on", r.active > 0); }
   $("#f-batch").title = r.resume ? "" : "Add your résumé (top bar) so the app knows your graduation year";
   form.querySelectorAll("[data-f=my_batch],[data-f=min_fit]").forEach(el => el.disabled = !r.resume);
+  if (state.status?.hosted) {
+    form.querySelectorAll("[data-f=hide_applied],[data-f=hide_removed],[data-f=posted_within_days]").forEach(el => {
+      el.closest("label").hidden = true;
+    });
+    form.querySelector('option[value="newest"]').hidden = true;
+  }
   if (r.resume) $("[data-f=sort] option[value=fit]").disabled = false; else $("[data-f=sort] option[value=fit]").disabled = true;
 }
 function readFilter(el) {
@@ -486,11 +543,22 @@ function readFilter(el) {
 }
 let pendingFilters = {}, filterTimer = null;
 async function saveFilters(body) {
+  if (state.status.hosted) {
+    const { preset, ...edits } = body;
+    const { defaults, original } = state.filterSettings;
+    const base = preset === "none" ? defaults : preset === "original" ? original : state.filters;
+    const next = { ...base, ...edits };
+    if (!state.filterSettings.resume) next.my_batch = false;
+    const active = Object.keys(defaults).filter(k => !["sort", "strict", "hide_removed"].includes(k)
+      && JSON.stringify(next[k]) !== JSON.stringify(defaults[k])).length;
+    showFilters({ ...state.filterSettings, filters: next, active });
+    return;
+  }
   try {
     const r = await api("/api/filters", { method: "PUT", body });
     showFilters(r);
     if (state.query && state.results.candidate_ids) {     // re-rank what we have: no new search, no rate limit
-      const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, from_query: state.results.from_query || {} } });
+      const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, browse: !!state.results.browse, from_query: state.results.from_query || {} } });
       state.results = { ...state.results, ...rr }; render(true);
     }
     loadInbox();
@@ -512,7 +580,8 @@ $("#f-original").addEventListener("click", () => saveFilters({ preset: "original
 
 $("#kw-box").addEventListener("click", async e => {       // drop the filters read from the search words
   if (e.target.id !== "kw-intent-drop" || !state.results.candidate_ids) return;
-  const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, from_query: {} } });
+  if (state.status.hosted) return runSearch(state.keywords, true);
+  const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, browse: !!state.results.browse, from_query: {} } });
   state.results = { ...state.results, ...rr }; renderKeywords(); render(true);
 });
 
@@ -532,25 +601,147 @@ function resumeView(r) {
     <div class="chips-row">${r.suggested_keywords.map(k => `<button type="button" class="chip kw-suggest">${esc(k)}</button>`).join("")}</div>
     <p><button type="button" id="resume-del" class="btn btn-sm btn-quiet">Remove résumé</button></p>`;
 }
-async function openResume() { $("#resume-out").innerHTML = resumeView(await api("/api/resume")); $("#resume-sheet").showModal(); }
-$("#open-resume").addEventListener("click", openResume);
+function syncAccountButtons() {
+  const allowed = state.status.accounts ? !!accessToken : !state.status.hosted;
+  $("#open-login").hidden = !state.status.accounts || allowed;
+  $("#open-resume").hidden = $("#open-profile").hidden = !allowed;
+  $("#account-logout").hidden = !state.status.accounts;
+}
+function message(id, text, failed = false) {
+  const el = $(id);
+  el.textContent = text;
+  el.hidden = !text;
+  el.classList.toggle("err", failed);
+}
+function signOut() {
+  accessToken = "";
+  ++resumeIntent;
+  state.query = "";
+  state.warnings = [];
+  $("#browse-note").hidden = true;
+  $("#list").removeAttribute("aria-busy");
+  $("#resume-out").textContent = "";
+  $("#resume-form").reset();
+  $("#resume-sheet").close();
+  $("#upload-sheet").close();
+  state.results = { match: [], needs_verification: [], rejected: [] };
+  state.keywords = [];
+  showFilters({ ...state.filterSettings, resume: false });
+  renderKeywords();
+  render();
+  syncAccountButtons();
+}
+async function refreshResume() {
+  const intent = ++resumeIntent;
+  $("#resume-out").textContent = "Loading profile...";
+  try {
+    const r = await api("/api/resume");
+    if (intent !== resumeIntent) return;
+    $("#resume-out").innerHTML = resumeView(r);
+    if (state.status.accounts) showFilters({ ...state.filterSettings, resume: r.uploaded });
+  } catch (err) {
+    if (intent !== resumeIntent) return;
+    if (state.status.accounts && err.status === 401) signOut();
+    else message("#resume-out", err.message, true);
+  }
+}
+function openProfile() {
+  $("#resume-out").hidden = false;
+  $("#resume-out").classList.remove("err");
+  $("#resume-sheet").showModal();
+  refreshResume();
+}
+let signup = false;
+function accountMode(create) {
+  signup = create;
+  const title = create ? "Create account" : "Sign in";
+  const password = $("#account-password");
+  password.value = "";
+  password.type = "password";
+  password.autocomplete = create ? "new-password" : "current-password";
+  password.minLength = create ? 8 : 0;
+  $("#password-toggle").textContent = "Show";
+  $("#password-help").hidden = !create;
+  $("#login-title").textContent = $("#account-submit").textContent = title;
+  $("#account-mode").textContent = create ? "Back to sign in" : "Create an account";
+  message("#account-message", "");
+}
+$("#open-login").onclick = () => { accountMode(false); $("#login-sheet").showModal(); $("#account-email").focus(); };
+$("#account-mode").onclick = () => accountMode(!signup);
+$("#password-toggle").onclick = e => {
+  const password = $("#account-password");
+  password.type = password.type === "password" ? "text" : "password";
+  e.currentTarget.textContent = password.type === "text" ? "Hide" : "Show";
+};
+$("#account-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  const button = $("#account-submit");
+  const mode = $("#account-mode");
+  button.disabled = mode.disabled = true;
+  message("#account-message", signup ? "Creating account..." : "Signing in...");
+  try {
+    if (signup) {
+      const result = await api("/api/account/signup", { method: "POST", body });
+      accountMode(false);
+      message("#account-message", result.message);
+    } else {
+      accessToken = (await api("/api/account/login", { method: "POST", body })).access_token;
+      $("#login-sheet").close();
+      syncAccountButtons();
+      openProfile();
+    }
+  } catch (err) {
+    message("#account-message", err.message, true);
+  } finally {
+    $("#account-password").value = "";
+    button.disabled = mode.disabled = false;
+  }
+});
+$("#account-logout").onclick = signOut;
+$("#open-profile").onclick = openProfile;
+function openUpload() {
+  if (state.status.accounts && !accessToken) return;
+  $("#resume-sheet").close();
+  message("#upload-message", "");
+  $("#upload-sheet").showModal();
+}
+$("#open-resume").onclick = $("#profile-upload").onclick = openUpload;
 $("#resume-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const f = $("#resume-file").files[0]; if (!f) return;
-  $("#resume-out").innerHTML = `<p class="fine">Reading…</p>`;
-  const r = await fetch("/api/resume", { method: "POST", body: f, headers: { "X-Filename": f.name } });
-  const body = await r.json();
-  if (!r.ok) { $("#resume-out").innerHTML = `<p class="fine err">${esc(body.detail || r.statusText)}</p>`; return; }
-  $("#resume-out").innerHTML = resumeView(body);
-  toast(`Read. ${body.listings_rechecked} stored listing${body.listings_rechecked === 1 ? "" : "s"} re-checked.`);
-  state.dirty = true; loadInbox();
+  if (state.status.accounts && !accessToken) return;
+  const file = $("#resume-file").files[0];
+  if (!file) return;
+  const image = /\.(png|jpe?g)$/i.test(file.name);
+  if (image && !confirm("Send this image to the Google model for transcription?")) return;
+  const token = accessToken;
+  const button = e.target.querySelector("button");
+  button.disabled = true;
+  message("#upload-message", "Reading file...");
+  try {
+    const response = await fetch("/api/resume", { method: "POST", body: file, headers: { "X-Filename": encodeURIComponent(file.name), ...authorization(), ...(image ? { "X-Allow-Vision": "1" } : {}) } });
+    const body = await response.json();
+    if (token !== accessToken) return;
+    if (state.status.accounts && response.status === 401) return signOut();
+    if (!response.ok) throw new Error(body.detail || response.statusText);
+    e.target.reset();
+    if (!state.status.hosted) { state.dirty = true; loadInbox(); }
+    if ($("#upload-sheet").open) {
+      $("#upload-sheet").close();
+      openProfile();
+    }
+  } catch (err) {
+    if (token === accessToken) message("#upload-message", err.message, true);
+  } finally {
+    button.disabled = false;
+  }
 });
 $("#resume-out").addEventListener("click", async e => {
   if (e.target.classList.contains("kw-suggest")) {
     $("#resume-sheet").close(); $("#q").value = e.target.textContent; location.hash = "#/"; runSearch(null);
   } else if (e.target.id === "resume-del" && confirm("Remove your résumé from this app?")) {
     await api("/api/resume", { method: "DELETE" }); $("#resume-out").innerHTML = resumeView({ uploaded: false });
-    state.dirty = true; loadInbox();
+    if (!state.status.hosted) { state.dirty = true; loadInbox(); } else refreshResume();
   }
 });
 async function loadFit(id) {
@@ -574,14 +765,13 @@ async function loadFit(id) {
 const ATS_NAME = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" };
 function applyStatus(s) {
   state.status = s;
-  const n = s.boards.length, live = [n ? `${n} board${n === 1 ? "" : "s"}` : "", s.brave ? "Brave" : ""].filter(Boolean).join(" + ");
-  $("#mode-pill").textContent = s.demo_mode ? "Demo data" : `Live · ${live || "no sources"}`;
-  $("#mode-pill").className = "mode " + (s.demo_mode ? "demo" : "live");
+  $("#ai-search-label").hidden = !s.llm;
   $("#demo-toggle").checked = s.demo_mode;
   $("#demo-banner").hidden = !s.demo_mode;
   $("#board-list").innerHTML = s.boards.map((b, i) => `<li><span class="ats">${ATS_NAME[b.ats]}</span><b>${esc(b.company || b.slug)}</b>
-    <span class="slug">${esc(b.slug)}</span><button class="icon-btn" data-i="${i}" aria-label="Remove ${esc(b.company || b.slug)}">${IC.x}</button></li>`).join("")
+    <span class="slug">${esc(b.slug)}</span>${s.hosted ? "" : `<button class="icon-btn" data-i="${i}" aria-label="Remove ${esc(b.company || b.slug)}">${IC.x}</button>`}</li>`).join("")
     || `<li class="muted">No boards yet.</li>`;
+  $("#searx-state").textContent = s.searxng ? "SearXNG URL configured." : "SearXNG is off.";
   $("#brave-state").textContent = s.brave ? "A key is saved." : "No key saved.";
   $("#brave-clear").hidden = !s.brave;
 }
@@ -638,7 +828,7 @@ async function loadCompany(id, name, refresh = false) {
 // ---------- live updates: a cheap poll (usually a 304) instead of reloading
 let changesCursor = null;
 async function pollChanges() {
-  if (document.hidden) return;                       // no polling in a background tab
+  if (document.hidden || state.status?.hosted) return;                       // no polling in a background tab
   try {
     const r = await fetch("/api/changes" + (changesCursor ? "?since=" + encodeURIComponent(changesCursor) : ""));
     if (!r.ok) return;
@@ -682,13 +872,60 @@ function showOffline(e) {
   $("#search-form").querySelector("button").disabled = true;
 }
 
+$("#starter-query").addEventListener("change", event => {
+  if (!event.target.value) return;
+  $("#q").value = event.target.value;
+  event.target.selectedIndex = 0;
+  runSearch(null);
+});
+
+// ---------- ask: a question answered only from retrieved postings, with citations
+const chatLog = [];
+async function ask() {
+  const q = $("#q").value.trim();
+  if (!q) { $("#q").focus(); return toast("Type a question first"); }
+  const box = $("#ask-box"); box.hidden = false;
+  chatLog.push({ role: "user", content: q });
+  const draw = extra => { box.innerHTML = `<h2>Ask</h2>` + chatLog.map(m => m.role === "user"
+      ? `<p class="ask-q">${esc(m.content)}</p>` : `<div class="ask-a">${m.html}</div>`).join("") + (extra || "")
+    + `<p class="fine">Answers cite only postings listed here. <button type="button" class="link-btn" id="ask-clear">Clear</button></p>`; };
+  draw(`<div class="skel"></div><div class="skel short"></div>`);
+  $("#ask-btn").disabled = true;
+  try {
+    const messages = chatLog.slice(-8).map(m => ({ role: m.role, content: m.content }));
+    const r = await api("/api/chat", { method: "POST", body: { messages, filters: filters() } });
+    const link = n => { const c = r.citations.find(x => x.n === n);
+      return c ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title + " · " + c.company)}">[${n}]</a>` : ""; };
+    const html = esc(r.answer).replace(/\[(\d+)\]/g, (_, n) => link(+n)).replace(/\n/g, "<br>")
+      + (r.citations.length ? `<ul class="ask-cites">${r.citations.map(c => `<li>[${c.n}] <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> · ${esc(c.company)}</li>`).join("")}</ul>` : "");
+    chatLog.push({ role: "assistant", content: r.answer, html });
+    draw();
+  } catch (e) { chatLog.pop(); draw(`<p class="fine err">${esc(e.message)}</p>`); }
+  $("#ask-btn").disabled = false;
+}
+$("#ask-btn").addEventListener("click", ask);
+$("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") { chatLog.length = 0; $("#ask-box").hidden = true; } });
+
 (async function init() {
   if (location.protocol === "file:") return showOffline();
   try { await api("/healthz"); } catch (e) { return showOffline(e); }
   applyStatus(await api("/api/status"));
+  api("/api/query-catalog").then(({ queries }) => {
+    $("#starter-query").append(...queries.map(query => new Option(query, query)));
+  }).catch(() => { $("#starter-query").disabled = true; });
   const s = state.status;
+  $("#admin-link").hidden = !s.admin_enabled;
+  if (s.hosted) {
+    document.querySelectorAll("[data-local-only]").forEach(el => { el.hidden = true; });
+  }
+  syncAccountButtons();
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
+  if (s.resume_vision) {
+    $("#resume-file").accept += ",.png,.jpg,.jpeg";
+    $("#resume-formats").textContent = "PDF, DOCX, PNG or JPG";
+  }
   showFilters(await api("/api/filters"));
-  await Promise.all([loadSaved(), loadInbox(), loadApps()]); route(); render();
+  if (!s.hosted) await Promise.all([loadSaved(), loadInbox(), loadApps()]);
+  route(); render();
   pollChanges();
 })();
