@@ -117,11 +117,43 @@ def test_export_workbook_structure(api):
     rules = [rule.formula[0] for cf in ws.conditional_formatting for rule in cf.rules]
     assert {f'$D2="{s}"' for s in tracker.STATUSES} <= set(rules)
     sm = wb["Summary"]
-    assert sm["B2"].value == "=COUNTIF(Applications!$D:$D,A2)"
+    assert sm["B2"].value == "=COUNTIF(Applications!$D$2:$D$3,A2)"           # data rows only
     labels = {sm.cell(i, 1).value: sm.cell(i, 2).value for i in range(11, 16)}
     assert labels["Total"] == "=SUM(B2:B9)"
     assert labels["Response rate"] == '=IF(B12=0,"",B13/B12)'
+    # header row excluded, and "~?" so the ? is literal, not a COUNTIF wildcard
+    assert sm["B15"].value == '=COUNTIF(Applications!$L$2:$L$3,"Ghosted~?")'
     assert sm["A12"].value.startswith("Sent") and sm["A13"].value.startswith("Responded") and sm["B14"].number_format == "0%"
+
+
+def test_any_export_failure_keeps_the_change_and_answers_200(api):
+    client, st = api
+    aid = client.post("/api/applications", json={"company": "Beta", "role": "SDE Intern"}).json()["application"]["id"]
+    blocker = config.TRACKER_PATH.with_name("applications.tmp.xlsx")
+    blocker.mkdir()                                  # a real failure: the temp file can't be written
+    r = client.patch(f"/api/applications/{aid}", json={"status": "Interview"})
+    assert r.status_code == 200
+    assert r.json()["export"]["ok"] is False and "saved in the app" in r.json()["export"]["error"]
+    assert st.application(aid)["status"] == "Interview"
+    blocker.rmdir()
+    assert client.post("/api/applications/export").json()["ok"] is True
+
+
+def test_concurrent_mark_applied_returns_the_existing_row(api, monkeypatch):
+    client, st = api
+    ingest(client, "https://acme.example/1")
+    lid = client.get("/api/listings").json()["items"][0]["id"]
+    first = client.post("/api/applications", json={"listing_id": lid}).json()["application"]
+    # simulate the other request: its existence check ran before this row was inserted, so it saw nothing,
+    # then its INSERT hits the unique index
+    calls = []
+    def check_then_real(_lid, real=Store.application_for_listing):
+        calls.append(_lid)
+        return None if len(calls) == 1 else real(st, _lid)
+    monkeypatch.setattr(st, "application_for_listing", check_then_real)
+    r = client.post("/api/applications", json={"listing_id": lid})
+    assert r.status_code == 200 and r.json()["existing"] is True and r.json()["application"]["id"] == first["id"]
+    assert len(st.applications()) == 1
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows file locking")

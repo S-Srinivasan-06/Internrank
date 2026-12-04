@@ -6,6 +6,7 @@ so edits belong in the app; the file is for reading, filtering and sharing.
 from __future__ import annotations
 
 import os
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -42,15 +43,37 @@ def with_flags(app: dict, now: datetime | None = None) -> dict:
     return app | {"stale": is_stale(app, now)}
 
 
+_export_lock = threading.Lock()   # API handlers run in a thread pool: one export at a time
+
+
 def export_xlsx(apps: list[dict], path: Path) -> dict:
-    """Write the workbook to a temp file, then swap it in. If the file is open in Excel (locked on Windows),
-    report that and keep going: the database already has the change."""
+    """Write the workbook to a temp file, then swap it in. The database already has the change, so an export
+    problem (file open in Excel, disk error) is reported, never raised."""
+    path = Path(path)
+    with _export_lock:
+        try:
+            return _write(apps, path)
+        except PermissionError:
+            return {"ok": False, "error": "The tracker file is open in another program (Excel?). Close it; the next "
+                                          "change, or Export, writes it again. Your change is saved in the app."}
+        except OSError as e:
+            return {"ok": False, "error": f"Could not write the tracker file ({e.strerror or type(e).__name__}). "
+                                          "Your change is saved in the app."}
+        finally:   # never leave a half-written temp file behind
+            tmp = path.with_name(path.stem + ".tmp" + path.suffix)
+            try:
+                if tmp.is_file():
+                    tmp.unlink()
+            except OSError:
+                pass
+
+
+def _write(apps: list[dict], path: Path) -> dict:
     from openpyxl import Workbook
     from openpyxl.formatting.rule import FormulaRule
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     ws = wb.active
@@ -95,16 +118,17 @@ def export_xlsx(apps: list[dict], path: Path) -> dict:
     sm = wb.create_sheet("Summary")
     sm["A1"], sm["B1"] = "Status", "Count"
     sm["A1"].font = sm["B1"].font = Font(bold=True)
-    for i, s in enumerate(STATUSES, start=2):
+    for i, s in enumerate(STATUSES, start=2):   # data rows only, never the header
         sm.cell(row=i, column=1, value=s)
-        sm.cell(row=i, column=2, value=f"=COUNTIF(Applications!$D:$D,A{i})")
+        sm.cell(row=i, column=2, value=f"=COUNTIF(Applications!$D$2:$D${last},A{i})")
     n = len(STATUSES) + 1          # last status row
     rows = {"Total": f"=SUM(B2:B{n})",
             "Sent (all but Saved)": f"=B{n + 2}-B2",
             "Responded (" + ", ".join(RESPONDED) + ")": "=" + "+".join(
                 f"B{STATUSES.index(s) + 2}" for s in RESPONDED),
             "Response rate": f'=IF(B{n + 3}=0,"",B{n + 4}/B{n + 3})',
-            "Ghosted? (Applied, no update for over 21 days)": '=COUNTIF(Applications!$L:$L,"Ghosted?")'}
+            # "~?" is a literal "?" (a bare ? is a COUNTIF wildcard); rows from 2 so the header isn't counted
+            "Ghosted? (Applied, no update for over 21 days)": f'=COUNTIF(Applications!$L$2:$L${last},"Ghosted~?")'}
     for i, (label, formula) in enumerate(rows.items(), start=n + 2):
         sm.cell(row=i, column=1, value=label).font = Font(bold=True)
         sm.cell(row=i, column=2, value=formula)
@@ -115,10 +139,5 @@ def export_xlsx(apps: list[dict], path: Path) -> dict:
 
     tmp = path.with_name(path.stem + ".tmp" + path.suffix)
     wb.save(tmp)
-    try:
-        os.replace(tmp, path)
-    except PermissionError:
-        tmp.unlink(missing_ok=True)
-        return {"ok": False, "error": "The tracker file is open in another program (Excel?). Close it; the next "
-                                      "change, or Export, writes it again. Your change is saved in the app."}
+    os.replace(tmp, path)   # PermissionError here = the target is open in Excel (Windows locks it)
     return {"ok": True, "path": str(path), "rows": len(apps)}

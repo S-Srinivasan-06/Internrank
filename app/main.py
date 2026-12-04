@@ -1,6 +1,7 @@
 """InternRank: local-only internship search and ranking. Run: uvicorn app.main:app --reload"""
 import asyncio
 import hmac
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -203,7 +204,11 @@ def add_application(body: ApplicationIn):
         raise HTTPException(422, "company and role are required when there is no listing_id.")
     if d["status"] != "Saved":
         d.setdefault("applied_on", engine.today_ist().isoformat())
-    aid = store.add_application(d)
+    try:
+        aid = store.add_application(d)
+    except sqlite3.IntegrityError:   # two "Mark applied" at once (two tabs): the unique index lets one win
+        existing = store.application_for_listing(body.listing_id)
+        return {"application": tracker.with_flags(existing), "existing": True, "export": None}
     return {"application": tracker.with_flags(store.application(aid)), "existing": False, "export": _export()}
 
 
