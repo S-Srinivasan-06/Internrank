@@ -54,7 +54,16 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.db.executescript(SCHEMA)
+            self._migrate()
             self.db.commit()
+
+    def _migrate(self):
+        """Columns added after the first release. CREATE TABLE IF NOT EXISTS can't add them to an existing database."""
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
+        for col in ("agent", "ext_run_id"):   # ingest runs: who sent it, and the agent's own run id
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
+        self.db.execute("CREATE INDEX IF NOT EXISTS runs_ext ON runs(agent, ext_run_id)")
 
     def ping(self) -> bool:
         """Cheap read-only liveness probe for /healthz."""
@@ -127,6 +136,28 @@ class Store:
                 lid = cur.lastrowid
             self.db.commit()
             return lid
+
+    def existing_urls(self, canonical_urls: list[str]) -> set[str]:
+        if not canonical_urls:
+            return set()
+        out = set()
+        with self.lock:
+            for i in range(0, len(canonical_urls), 500):   # stay under SQLite's bound-parameter limit
+                chunk = canonical_urls[i:i + 500]
+                q = f"SELECT canonical_url FROM listings WHERE canonical_url IN ({','.join('?' * len(chunk))})"
+                out |= {r["canonical_url"] for r in self.db.execute(q, chunk)}
+        return out
+
+    def touch_urls(self, canonical_urls) -> None:
+        with self.lock:
+            self.db.executemany("UPDATE listings SET last_seen=? WHERE canonical_url=?",
+                                [(now_iso(), u) for u in canonical_urls])
+            self.db.commit()
+
+    def ingest_run_seen(self, agent: str, ext_run_id: str) -> bool:
+        with self.lock:
+            return self.db.execute("SELECT 1 FROM runs WHERE agent=? AND ext_run_id=? LIMIT 1",
+                                   (agent, ext_run_id)).fetchone() is not None
 
     def listing(self, lid: int) -> dict | None:
         with self.lock:

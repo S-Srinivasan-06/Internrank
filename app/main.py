@@ -1,16 +1,18 @@
 """InternRank: local-only internship search and ranking. Run: uvicorn app.main:app --reload"""
 import asyncio
+import hmac
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import json
 
-from . import config, engine, expand, rules, scheduler
+from . import config, engine, expand, ingest, rules, scheduler
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS
 from .store import Store
@@ -93,6 +95,43 @@ def healthz():
     if store.ping():
         return {"status": "ok", "database": "ok"}
     return JSONResponse({"status": "error", "database": "unavailable"}, status_code=503)
+
+
+def _ingest_error(status: int, error: str, detail: str) -> JSONResponse:
+    return JSONResponse({"error": error, "detail": detail}, status_code=status)
+
+
+@app.get("/api/ingest/schema")
+def ingest_schema():
+    return ingest.json_schema()
+
+
+@app.post("/api/ingest")
+async def ingest_postings(request: Request):
+    """Agent-facing: check the token before reading the body, cap the body while reading it, then validate."""
+    if not config.INGEST_TOKEN:
+        return _ingest_error(503, "ingest_disabled", "Ingest is off on this machine: the owner has not set INGEST_TOKEN.")
+    sent = request.headers.get("x-ingest-token", "")
+    if not hmac.compare_digest(sent.encode(), config.INGEST_TOKEN.encode()):
+        return _ingest_error(401, "unauthorized", "Send the shared secret in the X-Ingest-Token header.")
+    too_big = _ingest_error(413, "body_too_large", f"Send at most {ingest.MAX_BODY_BYTES} bytes per request "
+                            f"and {ingest.MAX_POSTINGS} postings; split the batch and reuse the same run_id.")
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > ingest.MAX_BODY_BYTES:
+        return too_big
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > ingest.MAX_BODY_BYTES:
+            return too_big
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError) as e:
+        return JSONResponse({"accepted": 0, "duplicates": 0, "new_matches": [], "rejected_items": [ingest.err(
+            None, "body", f"not valid JSON ({str(e)[:120]})", "a UTF-8 JSON object", ingest.example_body())]},
+            status_code=422)
+    code, out = await run_in_threadpool(ingest.ingest, store, payload)
+    return JSONResponse(out, status_code=code)
 
 
 @app.get("/api/status")

@@ -16,6 +16,8 @@ SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
 # Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;
 # after that the toggle in the top bar decides, and the choice is saved in the database.
 DEMO_MODE = os.getenv("DEMO_MODE", "0") == "1"
+# Shared secret agents send as X-Ingest-Token to POST /api/ingest. Empty = ingest is switched off (503).
+INGEST_TOKEN = os.getenv("INGEST_TOKEN", "").strip()
 ENV_PATH = Path(os.getenv("ENV_PATH", Path(__file__).resolve().parent.parent / ".env"))
 
 
