@@ -1,27 +1,28 @@
 """InternRank: local-only internship search and ranking. Run: uvicorn app.main:app --reload"""
 import asyncio
+import hashlib
 import hmac
+import json
 import sqlite3
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-import json
-
-from datetime import date, datetime, timezone
-from typing import Literal
-
-from . import config, engine, expand, ingest, resume, rules, scheduler, tracker
+from . import config, engine, expand, ingest, net, observe, resume, rules, scheduler, tracker
+from .assets import IMMUTABLE, STATIC, assets
+from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS
-from .store import Store
+from .store import Store, now_iso
 
-STATIC = Path(__file__).resolve().parent.parent / "static"
+observe.setup_logging()
 store = Store(config.DB_PATH)
 
 
@@ -31,13 +32,37 @@ def get_provider():
 
 @asynccontextmanager
 async def lifespan(app):
+    jobs.start()
     task = asyncio.create_task(scheduler.loop(store, get_provider))
     yield
     task.cancel()
 
 
 app = FastAPI(title="InternRank", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.add_middleware(GZipMiddleware, minimum_size=1000)      # JSON lists and the JS/CSS compress 4-6x
+app.add_middleware(observe.RequestContext)                 # outermost: request id + timing cover everything
+
+
+def etag_json(request: Request, payload) -> Response:
+    """JSON with a weak ETag; a repeat poll with If-None-Match gets an empty 304."""
+    body = json.dumps(payload, separators=(",", ":"), default=str).encode()
+    tag = 'W/"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+    headers = {"ETag": tag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+@app.get("/static/{path:path}")
+def static_file(path: str):
+    hit = assets.lookup("/static/" + path)
+    if hit:
+        data, ctype = hit
+        return Response(data, media_type=ctype, headers={"Cache-Control": IMMUTABLE})
+    f = (STATIC / path).resolve()
+    if STATIC in f.parents and f.is_file():      # an unhashed name (old link, dev): serve it, but revalidate
+        return Response(f.read_bytes(), media_type=None, headers={"Cache-Control": "no-cache"})
+    raise HTTPException(404, "Not found")
 
 
 class SearchIn(BaseModel):
@@ -110,8 +135,44 @@ def card(it: dict) -> dict:
 
 
 @app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html")
+def index(request: Request):
+    assets.refresh()
+    headers = {"ETag": assets.index_etag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == assets.index_etag:
+        return Response(status_code=304, headers=headers)
+    return Response(assets.index, media_type="text/html; charset=utf-8", headers=headers)
+
+
+@app.get("/api/changes")
+def changes(request: Request, since: str | None = None):
+    """The UI polls this every 30 s: three indexed COUNT queries, usually answered 304."""
+    now = now_iso()
+    if not since:
+        return {"cursor": now, "new_listings": 0, "applications_changed": 0, "ingest_runs": 0}
+    try:
+        datetime.fromisoformat(since)
+    except ValueError:
+        raise HTTPException(422, "since must be the cursor from the previous call (ISO 8601).")
+    counts = store.changes_since(since)
+    # the cursor only moves when something changed, so an idle poll is byte-identical and gets a 304
+    return etag_json(request, {"cursor": now if any(counts.values()) else since} | counts)
+
+
+@app.get("/api/sources/health")
+def sources_health():
+    """Per-source success, latency and breaker state; per-route latency; background job counts."""
+    by_status: dict[str, int] = {}
+    for j in list(jobs.jobs.values()):
+        by_status[j.status] = by_status.get(j.status, 0) + 1
+    return {"sources": net.all_stats(), "routes": observe.route_stats(), "jobs": by_status}
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: int):
+    j = jobs.get(job_id)
+    if not j:
+        raise HTTPException(404, "No such job (finished jobs are kept for an hour).")
+    return j.public()
 
 
 @app.get("/healthz")
@@ -133,7 +194,9 @@ def ingest_schema():
 
 @app.post("/api/ingest")
 async def ingest_postings(request: Request):
-    """Agent-facing: check the token before reading the body, cap the body while reading it, then validate."""
+    """Agent-facing: rate limit, check the token before reading the body, cap the body while reading it, validate."""
+    if limit := observe.limited("ingest", request):    # before the token check, so guessing the token is slow too
+        return limit
     if not config.INGEST_TOKEN:
         return _ingest_error(503, "ingest_disabled", "Ingest is off on this machine: the owner has not set INGEST_TOKEN.")
     sent = request.headers.get("x-ingest-token", "")
@@ -160,7 +223,8 @@ async def ingest_postings(request: Request):
 
 
 @app.get("/api/listings")
-def list_listings(source: Literal["any", "agent"] = "any", status: Literal["match", "needs_verification", "rejected"] | None = None,
+def list_listings(request: Request, source: Literal["any", "agent"] = "any",
+                  status: Literal["match", "needs_verification", "rejected"] | None = None,
                   limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     """Stored listings without running a search: the Inbox, where postings sent by agents show up."""
     items, total = store.listings_page("agent:" if source == "agent" else None, status, limit, offset)
@@ -169,7 +233,7 @@ def list_listings(source: Literal["any", "agent"] = "any", status: Literal["matc
         c = card(it) | {"first_seen": it["first_seen"]}
         a = store.application_for_listing(it["id"])
         out.append(c | {"application_status": a["status"] if a else None})
-    return {"items": out, "total": total, "limit": limit, "offset": offset}
+    return etag_json(request, {"items": out, "total": total, "limit": limit, "offset": offset})
 
 
 # --- résumé (stored on this computer only)
@@ -248,8 +312,8 @@ def _export() -> dict:
 
 
 @app.get("/api/applications")
-def list_applications():
-    return [tracker.with_flags(a) for a in store.applications()]
+def list_applications(request: Request):
+    return etag_json(request, [tracker.with_flags(a) for a in store.applications()])
 
 
 @app.post("/api/applications")
@@ -330,8 +394,10 @@ def do_expand(body: SearchIn):
 
 
 @app.post("/api/search")
-def do_search(body: SearchIn):
-    exp = {"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
+def do_search(body: SearchIn, request: Request):
+    if limit := observe.limited("search", request):       # each search fans out to every board
+        return limit
+    exp ={"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
     try:
         res = engine.search(store, get_provider(), exp["keywords"], body.filters)
     except Exception as e:

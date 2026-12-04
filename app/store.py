@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS applications (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS applications_listing ON applications(listing_id) WHERE listing_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS applications_status ON applications(status);
+CREATE INDEX IF NOT EXISTS applications_updated ON applications(updated_at);
+CREATE INDEX IF NOT EXISTS listings_first_seen ON listings(first_seen);
+CREATE INDEX IF NOT EXISTS listings_status ON listings(status);
+CREATE INDEX IF NOT EXISTS listings_source ON listings(source);
+CREATE INDEX IF NOT EXISTS runs_search ON runs(search_id, id);
+CREATE INDEX IF NOT EXISTS runs_started ON runs(started_at);
+CREATE TABLE IF NOT EXISTS companies (
+  key TEXT PRIMARY KEY, name TEXT, data TEXT, fetched_at TEXT
+);
 """
 APP_FIELDS = ("listing_id", "company", "role", "url", "applied_on", "status", "next_step", "next_date",
               "contact_channel", "notes")
@@ -63,6 +72,12 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
+        if path != ":memory:":
+            # WAL: readers never wait for the writer, and a crash can't leave a half-written page.
+            # NORMAL sync is safe with WAL (at worst the last commit is lost on power failure, never corruption).
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=NORMAL")
+            self.db.execute("PRAGMA busy_timeout=5000")
         with self.lock:
             self.db.executescript(SCHEMA)
             self._migrate()
@@ -192,6 +207,27 @@ class Store:
             rows = self.db.execute(f"SELECT * FROM listings WHERE {w} ORDER BY first_seen DESC, id DESC LIMIT ? OFFSET ?",
                                    args + [limit, offset]).fetchall()
         return [_row(r) for r in rows], total
+
+    def changes_since(self, since: str) -> dict:
+        """Cheap counts for the UI's poll (all on indexed columns)."""
+        with self.lock:
+            q = lambda sql: self.db.execute(sql, (since,)).fetchone()[0]
+            return {"new_listings": q("SELECT COUNT(*) FROM listings WHERE first_seen > ? AND is_demo = 0"),
+                    "applications_changed": q("SELECT COUNT(*) FROM applications WHERE updated_at > ?"),
+                    "ingest_runs": q("SELECT COUNT(*) FROM runs WHERE trigger = 'ingest' AND started_at > ?")}
+
+    # --- company profiles (cached background checks)
+    def company(self, key: str) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT data, fetched_at FROM companies WHERE key=?", (key,)).fetchone()
+        return json.loads(r["data"]) | {"fetched_at": r["fetched_at"]} if r else None
+
+    def set_company(self, key: str, name: str, data: dict):
+        with self.lock:
+            self.db.execute("INSERT INTO companies(key, name, data, fetched_at) VALUES(?,?,?,?) ON CONFLICT(key) DO "
+                            "UPDATE SET name=excluded.name, data=excluded.data, fetched_at=excluded.fetched_at",
+                            (key, name, json.dumps(data), now_iso()))
+            self.db.commit()
 
     # --- applications (the tracker; SQLite is the source of truth, the .xlsx is an export)
     def applications(self) -> list[dict]:

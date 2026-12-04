@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from . import config
+from . import config, net
 from .expand import fts_terms, text_has
 
 ATS = ("greenhouse", "lever", "ashby")
@@ -26,7 +26,10 @@ DEFAULT_BOARDS = [  # slugs checked against the live APIs on 4 Dec 2026; edit th
 # lead["structured"] and override the text patterns: see facts.apply_structured.
 INTERN_RE = re.compile(r"\bintern(ship)?s?\b|\bco-?op\b|\bapprentice(ship)?\b|\bresiden(cy|t)\b|\bfellowship\b|\btrainee\b", re.I)
 CACHE_SECONDS = 15 * 60
-_cache: dict[str, tuple[float, list[dict]]] = {}
+# key -> (fetched_at, leads, etag). After CACHE_SECONDS the board is revalidated with If-None-Match: all three
+# board APIs answer 304 with an empty body when nothing changed (checked live on 4 Dec 2026: 0 bytes instead of
+# 5.9-15.4 MB). If a board fails, the last good copy is used and the warning says how old it is.
+_cache: dict[str, tuple[float, list[dict], str | None]] = {}
 
 
 def strip_html(s: str | None) -> str:
@@ -163,16 +166,28 @@ class BoardsProvider:
 
     def fetch(self, b: dict) -> list[dict]:
         key = f"{b['ats']}:{b['slug']}"
-        if self.use_cache and key in _cache and time.time() - _cache[key][0] < CACHE_SECONDS:
-            return _cache[key][1]
+        cached = _cache.get(key) if self.use_cache else None
+        if cached and time.time() - cached[0] < CACHE_SECONDS:
+            return cached[1]
         url, params, norm = URLS[b["ats"]]
-        r = self.client.get(url.format(slug=b["slug"]), params=params)
+        headers = {"If-None-Match": cached[2]} if cached and cached[2] else {}
+        try:
+            r = net.get(self.client, key, url.format(slug=b["slug"]), params=params, headers=headers)
+        except Exception as e:
+            if cached:   # stale-if-error: an old copy beats no results
+                self.warnings.append(f"{b.get('company') or b['slug']}: using the copy from "
+                                     f"{round((time.time() - cached[0]) / 60)} min ago ({e})")
+                return cached[1]
+            raise
+        if r.status_code == 304 and cached:
+            _cache[key] = (time.time(), cached[1], cached[2])
+            return cached[1]
         if r.status_code == 404:
             raise ValueError(f"no {b['ats'].title()} board called '{b['slug']}'")
         r.raise_for_status()
         leads = norm(r.json(), b.get("company") or b["slug"].title())
         if self.use_cache:
-            _cache[key] = (time.time(), leads)
+            _cache[key] = (time.time(), leads, r.headers.get("etag"))
         return leads
 
     def search(self, keywords: list[str]) -> list[dict]:

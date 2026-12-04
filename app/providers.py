@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config
+from . import config, net
 from .canon import host_of
 from .expand import fts_terms, text_has
 
@@ -46,8 +46,8 @@ class BraveProvider:
         out = []
         for kw in keywords[:4]:
             q = f'"{kw}" (internship OR intern) 2027 stipend'
-            r = self.client.get(self.URL, params={"q": q, "count": 20, "extra_snippets": "true"},
-                                headers={"X-Subscription-Token": self.key, "Accept": "application/json"})
+            r = net.get(self.client, "brave", self.URL, params={"q": q, "count": 20, "extra_snippets": "true"},
+                        headers={"X-Subscription-Token": self.key, "Accept": "application/json"})
             r.raise_for_status()
             for res in r.json().get("web", {}).get("results", []):
                 text = " ".join([res.get("description", "")] + res.get("extra_snippets", []))
