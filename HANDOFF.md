@@ -216,3 +216,6 @@ the ETH letter, and any ECG work (none found, so none claimed).
   misread reports; UI restyle; 34 tests.
 - 2026-12-04 Claude (claude.ai): pushed to GitHub; `.env` saved to the owner's Desktop as `internrank.env` (empty keys,
   generated INGEST_TOKEN); handoff rewritten with tasks A–D. Next: Claude Code, task A.
+- 2026-12-04 Claude Code: on the owner's Windows machine (Python 3.14.7) the baseline was 30 passed / 4 failed: fixtures were
+  read without `encoding="utf-8"`, so cp1252 garbled `₹`. Fixed in `tests/test_core.py` and `eval/run_eval.py`; now 34 passed,
+  eval literal 21/32 vs expanded 31/32, 0 violations.

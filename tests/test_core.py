@@ -10,7 +10,7 @@ from app.providers import BraveProvider, DemoProvider
 from app.store import Store
 
 TODAY = date(2026, 12, 4)
-FIX = {f["id"]: f for f in json.load(open("app/fixtures/listings.json"))}
+FIX = {f["id"]: f for f in json.load(open("app/fixtures/listings.json", encoding="utf-8"))}
 
 
 def status_of(fid):

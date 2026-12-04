@@ -13,8 +13,8 @@ from app.store import Store
 
 TODAY = date(2026, 12, 4)
 HERE = Path(__file__).parent
-spec = json.loads((HERE / "queries.json").read_text())
-fix = {f["id"]: f for f in json.loads(Path("app/fixtures/listings.json").read_text())}
+spec = json.loads((HERE / "queries.json").read_text(encoding="utf-8"))
+fix = {f["id"]: f for f in json.loads(Path("app/fixtures/listings.json").read_text(encoding="utf-8"))}
 url2fid = {}
 for fid, f in fix.items():
     url2fid.setdefault(canonical_url(f["url"]), fid)
