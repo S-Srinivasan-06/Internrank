@@ -86,8 +86,7 @@ def test_static_files_are_hashed_and_immutable(api):
     r = client.get(js, headers={"Accept-Encoding": "gzip"})
     assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert r.headers.get("content-encoding") == "gzip"
-    css = client.get(assets.url_of["/static/styles.css"]).text
-    assert assets.url_of["/static/fonts/roboto-latin-400-normal.woff2"] in css      # fonts hashed inside the CSS
+    assert assets.url_of["/static/styles.css"] in page.text                         # CSS hashed too (no web fonts now)
     assert client.get("/static/../app/main.py").status_code == 404
 
 

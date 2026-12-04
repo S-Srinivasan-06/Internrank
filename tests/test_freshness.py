@@ -64,15 +64,21 @@ def test_query_words_become_filters():
     assert expand.fts_terms("remote sde") == ["sde"]                      # still not matched as text
 
 
-def test_remote_in_the_query_narrows_this_search_only(monkeypatch):
-    st = Store(":memory:")
-    monkeypatch.setattr(main, "store", st)
-    jobs = [job(1) | {"workplaceType": "onsite"}, job(2)]
-    monkeypatch.setattr(main, "get_provider", lambda: provider(jobs))
+def test_remote_in_the_query_narrows_this_search_only(monkeypatch, tmp_path):
+    from app import config, jobindex
+    from app.sources import from_lever
+    monkeypatch.setattr(main, "store", Store(":memory:"))
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(jobindex, "store", lambda: jobindex.LocalStore(tmp_path / "idx.db"))
+    monkeypatch.setattr(jobindex, "INDEX", jobindex.Index())
+    leads = [l | {"source": "Lever board: acme"} for l in from_lever([job(1) | {"workplaceType": "onsite"}, job(2)], "Acme")]
+    monkeypatch.setattr(jobindex, "_sources", lambda boards, client: [("Lever board: acme", lambda: leads)])
+    jobindex.refresh(boards=[], embed_limit=0)
     c = TestClient(main.app)
-    r = c.post("/api/search", json={"query": "remote software engineer"}).json()
+    r = c.post("/api/search", json={"query": "remote software engineer", "use_llm": False}).json()
     assert r["from_query"] == {"work_mode": "remote"}
-    assert [i["url"] for i in r["match"]] == ["https://jobs.lever.co/acme/2"]
-    every = c.post("/api/rerank", json={"ids": r["candidate_ids"], "keywords": r["keywords"], "from_query": {}}).json()
-    assert len(every["match"]) == 2                                        # "Ignore" brings the on-site one back
+    assert [i["url"] for i in r["results"]] == ["https://jobs.lever.co/acme/2"]
+    every = c.post("/api/search", json={"query": "remote software engineer", "use_llm": False,
+                                         "ignore_intent": True}).json()
+    assert every["total"] == 2                                             # "Ignore" brings the on-site one back
     assert c.get("/api/filters").json()["filters"]["work_mode"] == "any"   # saved filters untouched

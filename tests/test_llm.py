@@ -91,3 +91,40 @@ def test_quota_errors_fall_back_and_are_reported(monkeypatch):
     monkeypatch.setattr(llm.net.time, "sleep", lambda s: None)
     r = llm.generate("q", client=client(lambda req: httpx.Response(429, json={"error": {"message": "Resource exhausted"}})))
     assert r is None and "429" in llm.status()["last_error"] and "test-key" not in llm.status()["last_error"]
+
+
+def test_city_does_not_let_model_infer_workplace_mode():
+    assert expand.search_filters("backend intern in Bengaluru", {"work_mode": "onsite"}) == {"country": "india"}
+    assert expand.search_filters("on site backend intern in Bengaluru", {"work_mode": "hybrid"}) == {
+        "country": "india", "work_mode": "onsite"
+    }
+
+
+@pytest.mark.parametrize("keywords", ["backend intern", 10, {"backend intern": True}, [None]])
+def test_wrong_keyword_shape_uses_fallback(keywords):
+    from app import net
+
+    body = json.dumps({"keywords": keywords, "filters": {"work_mode": ["remote"]}})
+    out = expand.expand("backend intern", client=client(lambda req: reply(body)))
+    assert out["source"] == "synonym_map"
+    assert llm.status()["unusable_search_reply"] == 1
+    assert llm.status()["bad_json"] == 0
+    assert net.all_stats()["llm"]["ok"] == 1
+
+
+def test_non_scalar_and_truthy_non_boolean_model_filters_are_ignored():
+    body = '{"keywords": ["backend intern"], "filters": {"work_mode": ["remote"], "paid_only": 1}}'
+    out = expand.llm_understand("backend intern", client=client(lambda req: reply(body)))
+    assert out["filters"] == {}
+
+
+def test_http_503_attempts_count_separately_from_unusable_replies(monkeypatch):
+    from app import net
+
+    monkeypatch.setattr(llm.net.time, "sleep", lambda s: None)
+    out = expand.expand("backend intern", client=client(lambda req: httpx.Response(503)))
+    assert out["source"] == "synonym_map"
+    assert net.all_stats()["llm"]["http_503"] == 2
+    assert llm.status()["failed"] == 1
+    assert llm.status()["bad_json"] == 0
+    assert llm.status()["unusable_search_reply"] == 0
