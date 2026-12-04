@@ -308,3 +308,4 @@ the ETH letter, and any ECG work (none found, so none claimed).
   filters (schema-checked; exact-word rules win). Company summary uses the same client. `python -m app.llm --check`
   lists the Gemma models a key can call. 176 tests pass (mocked Gemma-shaped replies). **NOT run live: no key in
   .env yet.** Repo .env GEMINI_MODEL changed to gemma-4-26b-a4b-it; owner to change the Desktop copy.
+- 2026-12-04 Claude Code: handed off to Codex (owner's request, usage limits). Brief: .bridge/handoffs/2026-12-04-claude-code-to-codex.md; bridge task 20261204-212029-free-search-source-live-gemma-runs-task.
