@@ -309,3 +309,17 @@ the ETH letter, and any ECG work (none found, so none claimed).
   lists the Gemma models a key can call. 176 tests pass (mocked Gemma-shaped replies). **NOT run live: no key in
   .env yet.** Repo .env GEMINI_MODEL changed to gemma-4-26b-a4b-it; owner to change the Desktop copy.
 - 2026-12-04 Claude Code: handed off to Codex (owner's request, usage limits). Brief: .bridge/handoffs/2026-12-04-claude-code-to-codex.md; bridge task 20261204-212029-free-search-source-live-gemma-runs-task.
+- 2026-12-04 Codex: made Remotive, Arbeitnow, Jobicy and HN hiring threads default discovery sources, with publisher attribution, optional SearXNG, and keyed Brave compatibility.
+- 2026-12-04 Codex: ran six live Gemma searches, recorded retries and fallbacks, and fixed workplace inference from city names plus the model reply counters.
+- 2026-12-04 Codex: added the architecture diagram, decisions, interview Q&A and verification record for public feeds and live Gemma searches.
+- 2026-12-04 Codex: prepared a Vercel search preview with per-request SQLite and a hosted route allowlist. Local hosted-mode smoke tests and the 199-test suite passed.
+- 2026-12-04 Codex: added broad-query discovery, 100 starter searches, Supabase-owned parsed resume profiles with revision checks, and optional image transcription.
+- 2026-12-04 Codex: added the Supabase-authenticated admin dashboard, daily search counters, and protected Prometheus metrics with a Grafana dashboard.
+- 2026-12-05 Claude Code: search now reads a shared job index (`app/jobindex.py`): parallel refresh of 37 boards + 4
+  feeds, BM25 + embeddings fused with RRF, no source calls during a search; `POST /api/chat` answers only from retrieved
+  postings with checked citations; `/api/job/{id}`, `/verify`, `/api/cron/refresh`. Restored the previous web UI (from
+  the live site; the redesign was rejected and had overwritten the uncommitted copy) and connected it, added Ask.
+  Fixed: listing page blank (`EXACT_TERMS` undefined), stale counts after filtering, Zurich/Dublin shown as United
+  States, European "5.000" read as 5, pay period stated elsewhere in a posting, hard-coded reference list mixed into
+  live results, 300 of 381 internships "matching" one query, small-screen header and search box. See `docs/SPEED.md`.
+  Not tested: signing in on the live site; the Supabase index tables; the new build on Vercel.

@@ -1,6 +1,6 @@
 # How InternRank holds up, and what changes at scale
 
-The pipeline: **sources → normalise → dedupe → facts → checks → filters → rank → store → UI**. Every stage is a plain
+The pipeline: **sources → normalise → dedupe → facts → checks → store → filters → rank → UI**. Every stage is a plain
 function (`app/sources.py`, `engine.dedupe`, `facts.extract`, `rules.evaluate`, `filters.passes`, `engine.rank`,
 `store.upsert_listing`), so each can be tested and swapped on its own.
 
@@ -10,7 +10,8 @@ function (`app/sources.py`, `engine.dedupe`, `facts.extract`, `rules.evaluate`, 
 |---|---|---|
 | Slow work off the request path | In-process job queue (2 worker threads, dedupe by key, results kept 1 h) for company checks and re-checks | `app/jobs.py` |
 | Flaky sources | Timeouts, 2 retries with full jitter, a circuit breaker per source (3 failures → skip for 1 min, doubling to 1 h) | `app/net.py` |
-| Fresh results without re-downloading | No time-based cache: a posting can go up and come down within minutes. Every search asks every board, sending the last ETag as `If-None-Match`; an unchanged board answers 304 with 0 bytes (live, 4 Dec 2026: repeat search 2.3 s, all three boards 304, instead of 5.9–15.4 MB each). A failing board's results are left out with a warning, never replaced by an old copy. Stored postings a board stops listing are marked taken down. | `app/sources.py`, `engine.sync_boards` |
+| Fresh results without re-downloading | No time-based employer-board cache: a posting can go up and come down within minutes. Every search asks every board, sending the last ETag as `If-None-Match`; an unchanged board answers 304 with 0 bytes (live, 4 Dec 2026: repeat search 2.3 s, all three boards 304, instead of 5.9–15.4 MB each). A failing board's results are left out with a warning, never replaced by an old copy. Stored postings a board stops listing are marked taken down. | `app/sources.py`, `engine.sync_boards` |
+| Public discovery feeds | Remotive and Jobicy use process-local snapshots for publisher-requested refresh intervals. Arbeitnow and the monthly HN thread are queried per search. Discovery results never establish a takedown. | `app/discovery.py` |
 | Abuse and cost | Token buckets: ingest 10 burst / 30 per min, search 5 burst / 12 per min, per client. Filter changes re-rank locally (`/api/rerank`) so they never cost a search. | `app/observe.py`, `app/main.py` |
 | Polling cost | `/api/changes` is three indexed `COUNT`s; an idle poll is byte-identical, so it is answered 304. List endpoints carry weak ETags. | `app/main.py`, `app/store.py` |
 | Static assets | Content-hashed names with `Cache-Control: immutable`, gzip (brotli not done: it needs an extra package), one preloaded font, no framework | `app/assets.py` |

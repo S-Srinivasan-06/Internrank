@@ -1,6 +1,6 @@
 # InternRank
 
-Local-only internship search and ranking. Search with keywords or plain English, expand the keywords (editable), pull live postings from employer job boards (and Brave Search if you add a key), apply hard eligibility rules **before** ranking, and rank what is left with SQLite FTS5 (BM25).
+Local-only internship search and ranking. Search with keywords or plain English, expand the keywords (editable), pull postings from employer boards and public job feeds, apply any active eligibility filters **before** ranking, and rank what is left with SQLite FTS5 (BM25).
 
 No hosted database, no scraper, no auto-apply, no mandatory AI key.
 
@@ -16,10 +16,40 @@ uvicorn app.main:app --port 8000
 Open http://127.0.0.1:8000.
 
 - **Live mode is the default, and needs no key.** It reads the public job-board APIs that Greenhouse, Lever and Ashby publish for each company. These are the same JSON feeds the companies' own careers pages use. Manage boards in **Sources** in the top bar. The starting boards are Palantir (Lever), Stripe (Greenhouse) and OpenAI (Ashby), and every one of their slugs resolved on 4 Dec 2026. Only internship postings that contain a search keyword are kept. A board that fails shows a warning while the other boards still search.
-- **Brave Search (optional):** paste a key in Sources, which saves it to `.env`, or set `BRAVE_API_KEY`. It sends one request per keyword (up to 4) and adds coverage across the open web.
+- **Public feeds (on in live mode):** [Remotive](https://github.com/remotive-com/remote-jobs-api), [Arbeitnow](https://www.arbeitnow.com/api/job-board-api), [Jobicy](https://jobicy.com/jobs-rss-feed) and [Hacker News via Algolia](https://github.com/algolia/hn-search). InternRank links to each publisher's posting and only matches internships and related early-career roles. It scans up to the first page of Arbeitnow and the first 100 internships in Jobicy's seven-day window. HN uses recognisable internship titles in top-level comments from the latest monthly hiring thread. Confirm every lead at the original link.
+- **Feed freshness:** Remotive publishes on a 24-hour delay and the app loads its feed at most every six hours per process. Jobicy delays publishing jobs to its feed and the app refreshes it at most hourly per process. These two snapshots respect publishers' request guidance. A missing lead from any discovery feed does not mark a posting taken down. Employer boards are still revalidated every search.
+- **SearXNG (optional):** run a [self-hosted instance](https://docs.searxng.org/admin/installation-docker.html), enable `json` under `search.formats` in its `settings.yml`, and configure `SEARXNG_URL=http://127.0.0.1:8080` in `.env` (or your local base URL). Restart InternRank. It uses the instance's [JSON search API](https://docs.searxng.org/dev/search_api.html) for job leads and cited company research. Enable upstream engines whose terms permit your use.
+- **Brave Search (optional):** an existing `BRAVE_API_KEY` still enables additional web results. You can manage the key in Sources.
 - **Demo toggle** (top bar): switches to `app/fixtures/listings.json`, and every card is labelled "Demo". The choice is saved. Seven fixtures are modelled on real postings and the rest are fictional (`.example` domains).
 - **Terminal check:** `python -m app.cli "AI agent intern"` runs one live search with the same rules and prints matches, items to verify and rejections.
 - **Keyword expansion**: set `GEMINI_API_KEY` for one optional Gemini call per search. Without it, or if the call fails, a local synonym map is used. The keywords are always shown and editable.
+
+## Deploy a hosted search preview
+
+Import the repository into Vercel with the FastAPI preset or deploy a clean checkout from the Vercel CLI. Open the preview once it is ready. For optional model-assisted search, add `GEMINI_API_KEY` in **Settings → Environment Variables** for **Preview**, then redeploy. `GEMINI_MODEL` defaults to `gemma-4-26b-a4b-it`. Keep deployment protection on if the preview uses a personal model key.
+
+The hosted build provides search, per-search filters and source status, with results linking to the original postings. Its search database lasts for one request. Use the local app for saved searches, automatic runs, application tracking, company detail checks, agent ingest and résumé features. The deployment ignores local secrets and data files. To exercise the deployment mode locally, start the same FastAPI entrypoint with `INTERNRANK_HOSTED=1`.
+
+
+## Broader search and starter queries
+
+Use the **100 starter searches** menu for curated role phrases. It starts with widely useful internship searches and moves toward specialties. Search results use relevance and source quality, with newest publication first when those are tied. When a publisher gives no usable date, InternRank uses first seen.
+
+Vague searches try useful role terms first. A filter-only search such as "anything remote", or a vague search with no keyword candidates, browses available internships with the same active filters. "Decent-paying" turns on paid only; set a minimum stipend for a specific threshold. "Near me" needs an explicit location or a location filter.
+
+## Optional accounts and per-user resumes
+
+1. Apply the migration in supabase/migrations to your Supabase project.
+2. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in the server environment. The app uses the signed-in user's access token for data requests. Enable email confirmation in Supabase Auth and set its Site URL and SMTP configuration. Users can create an account in the Resume dialog and must verify their email before signing in. The app applies separate login and sign-up limits per client and process, alongside Supabase Auth's native limits.
+3. Use the Resume button to sign in. The session stays in the open browser tab. Each account has one parsed profile in Supabase. Account mode enables search and the account resume feature. The local tracker, agent ingest and saved searches remain local-app features.
+4. Upload a PDF or DOCX. Supabase holds the parsed profile, including extracted text, and no original document. The replacement saves only after parsing succeeds. A concurrent stale replacement returns HTTP 409, so check the current profile before retrying.
+5. For a scanned page, optionally set RESUME_VISION_MODEL and GEMINI_API_KEY. Choose a PNG or JPEG, then confirm sending it to the configured Google model. The model transcribes the document and the same resume parser extracts its sections and skills. Check the displayed details before relying on them.
+
+A photo is sent only when you confirm image transcription. Text PDFs and DOCX files are parsed by the server. Users can remove their active profile in the Resume panel.
+
+## Admin analytics and monitoring
+
+Enable the password-protected admin dashboard and connect Prometheus and Grafana using the [setup guide](docs/ADMIN_MONITORING.md).
 
 ## Filters (you choose; none are on by default)
 
@@ -75,7 +105,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 Run in the background and cached for a week per company (`app/company.py`):
 - **Verified / Unverified / Mismatch**, with the reasons: does the posting's site or job board match the company name; how old is the domain (RDAP); does the company's careers page link to the job board (robots.txt is checked first). When a posting is hosted on Lever, Greenhouse or Ashby, the company's own website isn't guessed. Registries such as India's MCA aren't checked (not implemented). Only public internet domains are ever fetched: a posting URL pointing at an IP address or a private network name is not contacted, and redirects off the company's site are not followed.
 - **Open roles** at the company, from its job board, internships first.
-- **What sources say**: search-result snippets with their links (needs a Brave key). With a Gemini key they can be condensed, but a sentence is kept only if its quote appears word for word in the snippet. With no key, nothing is shown.
+- **What sources say**: cited search-result snippets from SearXNG when configured, otherwise from Brave if keyed. With a Gemini key they can be condensed, and a sentence is kept only if its quote appears in the snippet. The panel shows a setup note when both web sources are off.
 - **People**: InternRank doesn't collect or store anyone's profile, and doesn't scrape LinkedIn (privacy, and its terms forbid it). Two buttons open a LinkedIn or Google search for the company in your own browser.
 
 ## Where the model runs (small open model, optional)
@@ -106,7 +136,7 @@ InternRank uses a language model only where a small one is enough and a wrong an
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 89 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz, tracker + xlsx export, résumé parser, fit, ATS check, batch rule
+pytest -q                 # includes: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz, tracker + xlsx export, résumé parser, fit, ATS check, batch rule
 python -m eval.resume.score   # résumé parser: section F1, skills recall, education, fit vs your ratings -> eval/resume/results.md
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
@@ -117,7 +147,7 @@ Result on the demo fixtures (local synonym map, no LLM): **31/32** relevant resu
 
 ```
 app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest) · tracker.py (applications, xlsx) · resume.py (parser, fit, ATS check)
-      expand.py · sources.py (Greenhouse, Lever, Ashby) · providers.py (Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
+      expand.py · sources.py (Greenhouse, Lever, Ashby) · discovery.py (public feeds, SearXNG) ? providers.py (composition, Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
 tools/   bridge.py (Claude Code ↔ Codex task queue, see .bridge/)
 static/  index.html · app.js · styles.css
 tests/   eval/   docs/screenshots/
