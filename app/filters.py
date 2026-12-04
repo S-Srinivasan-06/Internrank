@@ -14,7 +14,7 @@ ingest all use the same ones. ORIGINAL_RULES is the old fixed rule set, availabl
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 from . import config
 
@@ -30,7 +30,10 @@ DEFAULTS: dict = {
     "source_types": [],            # subset of direct, ats, university, aggregator; empty = all
     "deadline_within_days": 0,     # 0 = any
     "hide_no_deadline": False,
-    "posted_within_days": 0,       # first seen by InternRank, 0 = any
+    "posted_within_days": 0,       # source publication date; missing dates do not pass
+    "schedule": "any",
+    "duration_months": 0,
+    "opening": "any",
     "companies_include": "",       # comma-separated, matched anywhere in the company name
     "companies_exclude": "",
     "title_any": "",               # title must contain one of these words
@@ -54,7 +57,23 @@ RULE_OF = {"paid_only": ["Paid"], "off_campus": ["Off-campus"], "remote_india": 
 
 
 def merge(prefs: dict | None) -> dict:
-    return DEFAULTS | {k: v for k, v in (prefs or {}).items() if k in DEFAULTS}
+    """Known keys with the right type only: a client can't crash a search with {"min_fit": "x"}."""
+    out = dict(DEFAULTS)
+    for k, v in (prefs or {}).items():
+        if k not in DEFAULTS:
+            continue
+        d = DEFAULTS[k]
+        if isinstance(d, bool):
+            ok = isinstance(v, bool)
+        elif isinstance(d, int):
+            ok = isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10_000_000
+        elif isinstance(d, list):
+            ok = isinstance(v, list) and all(isinstance(x, str) for x in v)
+        else:
+            ok = isinstance(v, str) and len(v) <= 500
+        if ok:
+            out[k] = v
+    return out
 
 
 def active_rules(prefs: dict) -> set[str]:
@@ -104,10 +123,15 @@ def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int
     if p["deadline_within_days"] and dl and not (
             today <= date.fromisoformat(dl) <= today + timedelta(days=p["deadline_within_days"])):
         return False                                     # "closes within N days" never includes closed postings
-    if p["posted_within_days"] and item.get("first_seen"):
-        seen = datetime.fromisoformat(item["first_seen"])
-        if seen < datetime.now(timezone.utc) - timedelta(days=p["posted_within_days"]):
+    published = source_date(f.get("published_at"))
+    opened = source_date(f.get("opens_at"))
+    if p["posted_within_days"] and (not published or not today - timedelta(days=p["posted_within_days"] - 1) <= published <= today):
+        return False
+    if p["opening"] != "any":
+        if not opened or (opened > today) != (p["opening"] == "upcoming"):
             return False
+    if p["open_only"] and opened and opened > today:
+        return False
     company = (item.get("company") or "").lower()
     inc, exc = _words(p["companies_include"]), _words(p["companies_exclude"])
     if inc and not any(w in company for w in inc):
@@ -118,6 +142,13 @@ def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int
     if (t := _words(p["title_any"])) and not any(re.search(r"\b" + re.escape(w), title) for w in t):
         return False
     blob = f"{title} {(item.get('text') or '').lower()}"
+    if p["schedule"] in ("full_time", "part_time"):
+        schedule = p["schedule"].split("_")[0]
+        if not re.search(rf"\b{schedule}[- ]time\b", blob):
+            return False
+    duration = p["duration_months"]
+    if type(duration) is int and duration > 0 and not re.search(rf"\b{duration}[- ]months?\b", blob):
+        return False
     if (x := _words(p["exclude_words"])) and any(re.search(r"\b" + re.escape(w) + r"\b", blob) for w in x):
         return False
     if p["min_fit"] and fit is not None and fit < p["min_fit"]:
@@ -129,12 +160,23 @@ def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int
     return True
 
 
+def source_date(value):
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
 def sort_key(sort: str, fits: dict[int, int | None]):
-    big = 10 ** 12
+    def newest(item):
+        f = item["facts"]
+        published = source_date(f.get("published_at")) or source_date(f.get("opens_at"))
+        return -published.toordinal() if published else 0
+
     return {
         "relevance": lambda it: it.get("score", 0),
         "stipend": lambda it: -(it.get("pay_monthly_inr") or -1),
         "deadline": lambda it: it.get("deadline") or "9999-12-31",
-        "newest": lambda it: -datetime.fromisoformat(it["first_seen"]).timestamp() if it.get("first_seen") else big,
+        "newest": newest,
         "fit": lambda it: -(fits.get(it["id"]) if fits.get(it["id"]) is not None else -1),
     }[sort if sort in SORTS else "relevance"]

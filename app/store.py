@@ -155,8 +155,10 @@ class Store:
     # --- listings
     def upsert_listing(self, d: dict) -> int:
         with self.lock:
-            cur = self.db.execute("SELECT id, source_type FROM listings WHERE canonical_url=?", (d["canonical_url"],))
+            cur = self.db.execute("SELECT id, source FROM listings WHERE canonical_url=?", (d["canonical_url"],))
             row = cur.fetchone()
+            if row and " board: " in (row["source"] or "") and d["source"] == "SearXNG":
+                return row["id"]  # keep employer-board text and takedown tracking
             cols = ["url", "title", "company", "source", "source_host", "source_type", "text", "snippet", "facts",
                     "eval", "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo"]
             vals = [d[c] if not isinstance(d[c], (dict, list)) else json.dumps(d[c]) for c in cols]

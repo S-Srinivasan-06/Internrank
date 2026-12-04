@@ -7,8 +7,7 @@ Uses the same sources, rules and ranking as the app (demo toggle ignored: always
 import sys
 
 from . import config, engine, expand
-from .providers import live_config
-from .sources import LiveProvider
+from .providers import live_config, live_provider
 from .store import Store
 
 
@@ -18,11 +17,11 @@ def main(argv: list[str]) -> int:
     boards = live_config(store)["boards"]
     exp = expand.expand(query)
     print(f"Query: {query}\nKeywords ({exp['source']}): {', '.join(exp['keywords'])}")
-    print(f"Sources: {', '.join(b['company'] or b['slug'] for b in boards) or 'none'}"
-          f"{' + Brave Search' if config.BRAVE_API_KEY else ''}\n")
-    p = LiveProvider(boards, config.BRAVE_API_KEY)
+    p = live_provider(boards)
+    labels = [b.get("company") or b["slug"] for b in boards] + [part.name for part in p.parts if part.name != "boards"]
+    print(f"Sources: {', '.join(labels)}\n")
     try:
-        res = engine.search(store, p, exp["keywords"])
+        res = engine.search(store, p, exp["keywords"], expand.search_filters(query, exp.get("llm_filters", {})))
     except Exception as e:
         print(f"Failed: {e}")
         return 1

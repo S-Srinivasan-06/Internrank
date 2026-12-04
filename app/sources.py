@@ -2,7 +2,7 @@
 
 Employer job boards: the public, documented job-board APIs that Greenhouse, Lever and Ashby
 publish for each company. No key, no scraping: the same JSON the company's own careers page uses.
-Brave Search: optional extra coverage across the open web when BRAVE_API_KEY is set.
+Public discovery feeds and optional web search are configured at the app and CLI entry points.
 
 Each source fails on its own. A broken board shows up as a warning, and the other sources still run.
 """
@@ -49,6 +49,19 @@ def _workplace(w: str | None) -> str:
 def _header(location: str, workplace: str, extra: list[str]) -> str:
     bits = [f"Location: {location}." if location else "", f"Workplace: {workplace}." if workplace else ""] + extra
     return " ".join(b for b in bits if b)
+
+
+def published_at(value, *, milliseconds=False):
+    try:
+        if isinstance(value, (int, float)):
+            stamp = datetime.fromtimestamp(value / (1000 if milliseconds else 1), tz=timezone.utc)
+        else:
+            stamp = datetime.fromisoformat(value)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def _ms_date(ms) -> str:
@@ -100,8 +113,21 @@ def from_lever(data: list, company: str) -> list[dict]:
             st["pay"] = {"amount": float(sal["min"]), "currency": sal.get("currency"), "period": LEVER_PERIOD[sal["interval"]],
                          "field": "Lever field salaryRange"}
         out.append({"title": j.get("text", ""), "company": company, "url": j.get("hostedUrl", ""),
+                    "published_at": published_at(j.get("createdAt"), milliseconds=True),
                     "text": text, "commitment": c.get("commitment", ""), "structured": st})
     return out
+
+
+def _location_country(name: str) -> str | None:
+    """The one country a board's location field names ("Zurich, CH", "Dublin, IE"); None if several or unknown."""
+    from .facts import COUNTRY_WORDS, country_code
+    found = set()
+    for part in filter(None, (p.strip() for p in re.split(r"[;|/]| or ", name or ""))):
+        low = part.lower()
+        code = next((c for c, pat in COUNTRY_WORDS.items() if re.search(pat, low)), None) or             country_code(low.split(",")[-1].strip())
+        if code:
+            found.add(code)
+    return found.pop() if len(found) == 1 else None
 
 
 def from_greenhouse(data: dict, company: str) -> list[dict]:
@@ -111,6 +137,8 @@ def from_greenhouse(data: dict, company: str) -> list[dict]:
         head = _header((j.get("location") or {}).get("name", ""), "",
                        [f"Apply by {dl[:10]}." if dl else ""])
         st = {"deadline": dl, "deadline_field": "Greenhouse field application_deadline"} if dl else {}
+        if country := _location_country((j.get("location") or {}).get("name", "")):
+            st["country"] = country
         out.append({"title": j.get("title", ""), "company": j.get("company_name") or company,
                     "url": j.get("absolute_url", ""), "text": head + "\n" + strip_html(j.get("content")), "commitment": "",
                     "structured": st})
@@ -140,7 +168,7 @@ def from_ashby(data: dict, company: str) -> list[dict]:
                 st["pay"] = {"amount": float(comp["minValue"]), "currency": comp.get("currencyCode"),
                              "period": ASHBY_PERIOD[comp["interval"]], "field": "Ashby field compensation"}
                 break
-        out.append({"title": j.get("title", ""), "company": company, "url": j.get("jobUrl", ""),
+        out.append({"title": j.get("title", ""), "company": company, "url": j.get("jobUrl", ""), "published_at": published_at(j.get("publishedAt")),
                     "text": head + "\n" + (j.get("descriptionPlain") or strip_html(j.get("descriptionHtml"))),
                     "commitment": j.get("employmentType", ""), "structured": st})
     return out
@@ -184,7 +212,10 @@ class BoardsProvider:
             _cache[key] = (time.time(), leads, r.headers.get("etag"))
         return leads
 
-    def search(self, keywords: list[str]) -> list[dict]:
+    def search(self, keywords: list[str], *, include_jobs=False) -> list[dict]:
+        self.warnings.clear()
+        self.counts.clear()
+        self.board_lists.clear()
         out = []
         for b in self.boards:
             label = f"{b.get('company') or b['slug']} ({b['ats'].title()})"
@@ -195,35 +226,40 @@ class BoardsProvider:
                 continue
             # the board's full current list: stored postings from this board that are missing get marked removed
             self.board_lists[f"{b['ats'].title()} board: {b['slug']}"] = {l["url"] for l in leads}
-            interns = [l for l in leads if INTERN_RE.search(l["title"]) or INTERN_RE.search(l.get("commitment") or "")]
-            hits = [l for l in interns
-                    if any(text_has(f"{l['title']} {l['text']}".lower(), fts_terms(k)) for k in keywords)]
+            candidates = leads if include_jobs else [l for l in leads if INTERN_RE.search(l["title"]) or INTERN_RE.search(l.get("commitment") or "")]
+            hits = [l for l in candidates
+                    if not keywords or any(text_has(f"{l['title']} {l['text']}".lower(), fts_terms(k)) for k in keywords)]
             self.counts[label] = len(hits)
             out += [{**l, "source": f"{b['ats'].title()} board: {b['slug']}", "snippet": l["text"][:220]} for l in hits]
         return out
 
 
 class LiveProvider:
-    """Employer boards plus Brave when a key is set. Raises only if every source failed."""
+    """Compose employer boards and discovery providers, isolating failures per source."""
     name = "live"
 
-    def __init__(self, boards: list[dict], brave_key: str = "", client: httpx.Client | None = None, use_cache=True):
+    def __init__(self, boards: list[dict], brave_key: str = "", client: httpx.Client | None = None,
+                 use_cache=True, *, extra_sources=()):
         from .providers import BraveProvider
         self.parts = [BoardsProvider(boards, client, use_cache)] if boards else []
+        self.parts.extend(extra_sources)
+        self.include_jobs = False
         if brave_key:
             self.parts.append(BraveProvider(brave_key, client))
         self.warnings: list[str] = []
 
     def search(self, keywords: list[str]) -> list[dict]:
+        self.warnings.clear()
         if not self.parts:
             raise RuntimeError("No live sources. Add an employer board or a Brave Search key in Sources.")
+        from .discovery import PublicFeed
         out, ok = [], 0
         for p in self.parts:
             try:
-                out += p.search(keywords)
-                ok += 1 if p.name == "brave" else len(p.boards) - len(p.warnings)
+                out += p.search(keywords, include_jobs=self.include_jobs) if isinstance(p, (BoardsProvider, PublicFeed)) else p.search(keywords)
+                ok += len(p.boards) - len(p.warnings) if isinstance(p, BoardsProvider) else 1
             except Exception as e:
-                self.warnings.append(f"Brave Search: {e}")
+                self.warnings.append(f"{p.name}: {e}")
             self.warnings += getattr(p, "warnings", [])
         if ok == 0:
             raise RuntimeError("Every live source failed: " + "; ".join(self.warnings))

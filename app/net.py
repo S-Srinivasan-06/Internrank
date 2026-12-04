@@ -50,7 +50,7 @@ class Breaker:
 
 class SourceStats:
     def __init__(self):
-        self.ok = self.fail = self.not_modified = 0
+        self.ok = self.fail = self.not_modified = self.http_503 = 0
         self.latencies: deque[float] = deque(maxlen=50)
         self.last_error: str | None = None
         self.last_ok_at: float | None = None
@@ -60,7 +60,7 @@ class SourceStats:
         lat = sorted(self.latencies)
         p = lambda q: round(lat[min(len(lat) - 1, int(q * len(lat)))] * 1000) if lat else None
         total = self.ok + self.fail
-        return {"ok": self.ok, "failed": self.fail, "not_modified": self.not_modified,
+        return {"ok": self.ok, "failed": self.fail, "not_modified": self.not_modified, "http_503": self.http_503,
                 "success_rate": round(self.ok / total, 3) if total else None,
                 "latency_ms_p50": p(0.5), "latency_ms_p95": p(0.95), "last_error": self.last_error,
                 "last_ok_at": self.last_ok_at, "breaker": self.breaker.state,
@@ -117,6 +117,7 @@ def request(client: httpx.Client, method: str, source: str, url: str, *, retries
                     st.last_ok_at = time.time()
                     st.breaker.success()
                 return r
+            st.http_503 += r.status_code == 503
             last = httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             last = e

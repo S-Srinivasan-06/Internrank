@@ -2,12 +2,26 @@
 import os
 from pathlib import Path
 
+HOSTED = os.getenv("INTERNRANK_HOSTED") == "1" or os.getenv("VERCEL") == "1"
+
 try:
     from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    if not HOSTED:
+        load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 except ImportError:  # python-dotenv is optional
     pass
 
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+ACCOUNTS = bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY)
+SUPABASE_ANALYTICS_SECRET_KEY = os.getenv("SUPABASE_ANALYTICS_SECRET_KEY", "").strip()
+ADMIN_LOGIN_EMAIL = os.getenv("ADMIN_LOGIN_EMAIL", "").strip()
+METRICS_TOKEN = os.getenv("METRICS_TOKEN", "").strip()
+ADMIN_USER_IDS = frozenset(part.strip().lower() for part in os.getenv("ADMIN_USER_IDS", "").split(",") if part.strip())
+HOSTED = HOSTED or ACCOUNTS
+RESUME_VISION_MODEL = os.getenv("RESUME_VISION_MODEL", "").strip()
+
+SEARXNG_URL = os.getenv("SEARXNG_URL", "").strip()
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 # A small open model by default: Gemma 4 26B A4B (26B total, ~4B active per token) on the Gemini API.
@@ -18,7 +32,7 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip() or "gemma-4-26b-a4b-it"
 LLM_PER_MINUTE = int(os.getenv("LLM_PER_MINUTE", "10") or 10)
 LLM_THINKING = os.getenv("LLM_THINKING", "minimal").strip() or "minimal"   # minimal | high
 LLM_PER_DAY =int(os.getenv("LLM_PER_DAY", "500") or 500)
-DB_PATH = os.getenv("DB_PATH", "internrank.db")
+DB_PATH = ":memory:" if HOSTED else os.getenv("DB_PATH", "internrank.db")
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
 # Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;
 # after that the toggle in the top bar decides, and the choice is saved in the database.
@@ -58,6 +72,7 @@ FX_NOTE = "Approximate fixed rates (USD 85, EUR 92, GBP 108, CHF 97 INR); edit a
 # Domains that repost other employers' jobs. Direct employer, ATS, university and lab pages rank first.
 AGGREGATORS = {"linkedin.com", "indeed.com", "glassdoor.com", "naukri.com", "internshala.com",
                "himalayas.app", "wellfound.com", "simplyhired.com", "ziprecruiter.com",
-               "monster.com", "unstop.com", "foundit.in", "instahyre.com", "remoteok.com"}
+               "monster.com", "unstop.com", "foundit.in", "instahyre.com", "remoteok.com",
+               "remotive.com", "arbeitnow.com", "jobicy.com", "news.ycombinator.com"}
 EMPLOYER_ATS = {"greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "smartrecruiters.com",
                 "myworkdayjobs.com", "recruitee.com", "breezy.hr"}

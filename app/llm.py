@@ -16,6 +16,7 @@ Why this shape:
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import sys
@@ -34,7 +35,7 @@ _lock = threading.Lock()
 _minute: deque[float] = deque()
 _day = {"date": None, "count": 0}
 _memo: OrderedDict[str, tuple[float, str]] = OrderedDict()
-_stats = {"calls": 0, "answered_from_memory": 0, "skipped_over_budget": 0, "failed": 0, "bad_json": 0,
+_stats = {"calls": 0, "answered_from_memory": 0, "skipped_over_budget": 0, "failed": 0, "bad_json": 0, "unusable_search_reply": 0,
           "last_ms": None, "last_error": None}
 MEMO_SECONDS, MEMO_MAX = 3600, 256
 
@@ -57,14 +58,16 @@ def _within_budget(now: float) -> bool:
 
 
 def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
-             client: httpx.Client | None = None, api_key: str | None = None) -> str | None:
+             client: httpx.Client | None = None, api_key: str | None = None,
+             image: tuple[str, bytes] | None = None, model_name: str | None = None,
+             timeout: float = 20, retries: int = 1) -> str | None:
     """Plain-text answer, or None (no key, over budget, model unavailable, error). Callers must handle None."""
     key = config.GEMINI_API_KEY if api_key is None else api_key
     if not key:
         return None
     now = time.time()
     with _lock:
-        hit = _memo.get(prompt)
+        hit = _memo.get(prompt) if image is None and model_name is None else None
         if hit and now - hit[0] < MEMO_SECONDS:
             _stats["answered_from_memory"] += 1
             return hit[1]
@@ -74,16 +77,20 @@ def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
         _minute.append(now)
         _day["count"] += 1
         _stats["calls"] += 1
-    c = client or httpx.Client(timeout=20)
+    parts = [{"text": prompt}]
+    if image:
+        mime, data = image
+        parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode("ascii")}})
+    generation = {"temperature": temperature, "maxOutputTokens": max_tokens}
+    if (model_name or model()).startswith("gemma-4"):
+        generation["thinkingConfig"] = {"thinkingLevel": config.LLM_THINKING}
+    c = client or httpx.Client(timeout=timeout)
     t0 = time.perf_counter()
     try:
-        r = net.post(c, SOURCE, f"{API}/models/{model()}:generateContent", retries=1,
+        r = net.post(c, SOURCE, f"{API}/models/{model_name or model()}:generateContent", retries=retries,
                      headers={"x-goog-api-key": key},
-                     json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                           # Gemma 4 thinks by default, and the thinking ate the whole output budget in live tests
-                           # (4 Dec 2026). "minimal" answered in 0.9 s with no thought tokens.
-                           "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens,
-                                                "thinkingConfig": {"thinkingLevel": config.LLM_THINKING}}})
+                     json={"contents": [{"role": "user", "parts": parts}],
+                           "generationConfig": generation})
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code}: {_api_error(r)}")
         parts = r.json()["candidates"][0]["content"]["parts"]
@@ -92,14 +99,50 @@ def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
     except Exception as e:
         with _lock:
             _stats["failed"] += 1
+            _stats["last_ms"] = round((time.perf_counter() - t0) * 1000)
             _stats["last_error"] = f"{type(e).__name__}: {str(e)[:200]}"
         return None
+    finally:
+        if client is None:
+            c.close()
     with _lock:
         _stats["last_ms"] = round((time.perf_counter() - t0) * 1000)
-        _memo[prompt] = (now, text)
+        if image is None and model_name is None:
+            _memo[prompt] = (now, text)
         while len(_memo) > MEMO_MAX:
             _memo.popitem(last=False)
     return text
+
+
+EMBED_MODEL = "gemini-embedding-001"
+EMBED_DIMS = 256
+
+
+def embed(texts: list[str], *, query: bool = False, client: httpx.Client | None = None,
+          timeout: float = 20) -> list[list[float]] | None:
+    """Embeddings for semantic search (batches of 100). None when there is no key or the call fails: callers then
+    fall back to keyword (BM25) search only. Embedding calls don't count against the chat-model budget."""
+    if not config.GEMINI_API_KEY or not texts:
+        return None
+    c = client or httpx.Client(timeout=timeout)
+    task = "RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
+    out: list[list[float]] = []
+    try:
+        for i in range(0, len(texts), 100):
+            chunk = texts[i:i + 100]
+            r = net.post(c, "embeddings", f"{API}/models/{EMBED_MODEL}:batchEmbedContents", retries=1,
+                         headers={"x-goog-api-key": config.GEMINI_API_KEY},
+                         json={"requests": [{"model": f"models/{EMBED_MODEL}", "taskType": task,
+                                             "outputDimensionality": EMBED_DIMS,
+                                             "content": {"parts": [{"text": t[:2000]}]}} for t in chunk]})
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}: {_api_error(r)}")
+            out += [e["values"] for e in r.json()["embeddings"]]
+    except Exception as e:
+        with _lock:
+            _stats["last_error"] = f"embed {type(e).__name__}: {str(e)[:160]}"
+        return None
+    return out
 
 
 def _api_error(r: httpx.Response) -> str:
@@ -135,11 +178,19 @@ def extract_json(text: str | None):
 
 
 def generate_json(prompt: str, **kw):
-    out = extract_json(generate(prompt, **kw))
-    if out is None and (kw.get("api_key") or enabled()):
+    text = generate(prompt, **kw)
+    if text is None:
+        return None
+    out = extract_json(text)
+    if out is None:
         with _lock:
             _stats["bad_json"] += 1
     return out
+
+
+def record_unusable_search_reply():
+    with _lock:
+        _stats["unusable_search_reply"] += 1
 
 
 def status() -> dict:

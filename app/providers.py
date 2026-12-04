@@ -28,7 +28,7 @@ class DemoProvider:
         out = []
         for it in self.items:
             blob = f"{it['title']} {it['text']}".lower()
-            if any(text_has(blob, fts_terms(k)) for k in keywords):
+            if not keywords or any(text_has(blob, fts_terms(k)) for k in keywords):
                 out.append({**it, "source": "demo fixture", "snippet": it["text"][:220]})
         return out
 
@@ -65,8 +65,20 @@ def live_config(store) -> dict:
             "boards": store.get_setting("boards", DEFAULT_BOARDS)}
 
 
-def get_provider(store):
-    """Demo fixtures when the demo toggle is on; otherwise employer boards plus Brave (if keyed)."""
+def live_provider(boards, client=None, *, include_reference=False):
+    from .discovery import SearxngProvider, free_providers
     from .sources import LiveProvider
+
+    sources = list(free_providers(client))
+    if include_reference:
+        from .reference_jobs import ReferenceJobs
+        sources.append(ReferenceJobs())
+    if config.SEARXNG_URL:
+        sources.append(SearxngProvider(config.SEARXNG_URL, client))
+    return LiveProvider(boards, config.BRAVE_API_KEY, client, extra_sources=sources)
+
+
+def get_provider(store):
+    """Demo fixtures or live employer boards and discovery feeds."""
     c = live_config(store)
-    return DemoProvider() if c["demo"] else LiveProvider(c["boards"], config.BRAVE_API_KEY)
+    return DemoProvider() if c["demo"] else live_provider(c["boards"])

@@ -26,6 +26,9 @@ MONTH_HOURS, WEEKS_PER_MONTH = 160, 4.33
 
 
 def _num(s: str, unit: str | None) -> float:
+    s = s.strip()
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", s):        # European thousands: "5.000" is five thousand
+        s = s.replace(".", "")
     v = float(s.replace(",", ""))
     u = (unit or "").strip().lower()
     if u == "k":
@@ -64,6 +67,11 @@ def parse_pay(text: str) -> dict:
                 # "up to X": X is a ceiling, the guaranteed amount is unknown.
                 return {"status": "upto_only", "monthly_inr": None, "ceiling": lo, "currency": code,
                         "period": period, "evidence": evidence}
+            if period is None:
+                # "the hourly base pay rate stated below ... $46 — $46 USD": the period is stated once, elsewhere
+                period = _posting_wide_period(t)
+                if period:
+                    evidence = f"{evidence} (posting says pay is {'hourly' if period == 'hour' else period + 'ly'})"
             if period is None or (period == "total" and not months):
                 return {"status": "unclear_period", "monthly_inr": None, "currency": code, "min": lo,
                         "evidence": evidence}
@@ -82,7 +90,7 @@ def parse_pay(text: str) -> dict:
     return {"status": "unknown", "monthly_inr": None, "evidence": None}
 
 
-COUNTRY_WORDS = {
+COUNTRY_WORDS = {"IE": "ireland|dublin", 
     "IN": r"india|bengaluru|bangalore|mumbai|hyderabad|pune|delhi|gurugram|gurgaon|noida|chennai|kolkata|ahmedabad",
     "US": r"united states|\busa\b|\bu\.s\.?\b|\bus\b(?!\s*\$)|new york|san francisco|seattle|boston|california|texas",
     "CH": r"switzerland|zurich|zürich|geneva|lausanne",
@@ -197,9 +205,42 @@ def campus_flags(text: str) -> dict:
     return {"on_campus": bool(on), "evidence": on.group(0) if on else None}
 
 
+def listing_dates(text: str) -> dict:
+    """Only recognize explicitly labeled dates with a year."""
+    dates = {}
+    fields = {
+        "published_at": r"(?:date posted|posted(?: on)?|published(?: on)?)",
+        "opens_at": r"(?:applications? (?:open|opens|begin)(?: on)?|opening date)",
+    }
+    for key, label in fields.items():
+        match = re.search(rf"\b{label}[: \t]+(\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}} [A-Za-z]+ \d{{4}}|[A-Za-z]+ \d{{1,2}},? \d{{4}})", text, re.I)
+        if not match:
+            continue
+        try:
+            value = _parse_date(match[1], date(2000, 1, 1))
+        except ValueError:
+            continue
+        if value:
+            dates[key] = value.isoformat()
+    return dates
+
+
+# each needs a pay word next to it: "annual leave" or "monthly meetups" say nothing about pay
+_PAY = r"(?:base\s+)?(?:pay|salary|rate|stipend|wage|compensation)"
+_PERIOD_WORDS = {"hour": rf"\bhourly\s+{_PAY}|\bper hour\b|/\s?h(?:ou)?r\b|\ban hour\b",
+                 "year": rf"\b(?:annual|yearly)\s+{_PAY}|\bper (?:year|annum)\b|/\s?yr\b",
+                 "month": rf"\bmonthly\s+{_PAY}|\bper month\b|/\s?month\b"}
+
+
+def _posting_wide_period(text: str) -> str | None:
+    """The pay period when the posting names exactly one kind of period anywhere (else None: still unclear)."""
+    found = {p for p, rx in _PERIOD_WORDS.items() if re.search(rx, text, re.I)}
+    return found.pop() if len(found) == 1 else None
+
+
 def extract(title: str, text: str, today: date) -> dict:
     blob = f"{title}. {text}"
-    return {"pay": parse_pay(blob), "location": parse_location(blob), "start": parse_start(blob),
+    return {**listing_dates(text), "pay": parse_pay(blob), "location": parse_location(blob), "start": parse_start(blob),
             "visa": parse_visa(blob), "opening": parse_opening(blob, today),
             "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob)}
 
@@ -290,7 +331,7 @@ def apply_structured(f: dict, s: dict | None, today: date) -> dict:
     loc = f["location"]
     if s.get("mode"):
         loc["mode"] = s["mode"]
-    if s.get("country") and loc["mode"] in ("onsite", "hybrid"):
+    if s.get("country") and loc["mode"] != "remote":
         loc["country"] = s["country"]
     if loc["mode"] == "remote" and s.get("remote_countries") and loc.get("remote_allowed") is None:
         loc["remote_allowed"] = sorted(s["remote_countries"])

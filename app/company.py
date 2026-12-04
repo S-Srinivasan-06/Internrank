@@ -9,7 +9,7 @@ verify(): Verified / Unverified / Mismatch, with a reason for each check.
   - company registries (e.g. India's MCA): not checked. Registry lookup isn't implemented, and the check says so
     rather than scraping a portal.
 open_roles(): every role on the company's board (from the same cached board fetch the search uses).
-research(): a short company profile where every sentence is a search-result snippet with its link (Brave key
+research(): a short company profile where every sentence is a search-result snippet with its link (SearXNG or a Brave key
   needed). With a Gemini key the snippets can be condensed, but a sentence is kept only if its quoted evidence
   appears word for word in the cited snippet. With no key: nothing is shown.
 People: deliberately not collected. The UI only offers a button that opens a LinkedIn or Google search in your
@@ -215,19 +215,25 @@ def research(company: str, client: httpx.Client | None = None, brave_key: str | 
              gemini_key: str | None = None) -> dict:
     """Cited snippets about the company. Every sentence carries its link; nothing without a source is shown."""
     key = config.BRAVE_API_KEY if brave_key is None else brave_key
-    if not key:
-        return {"available": False, "note": "Add a Brave Search key in Sources to see a cited company profile.",
+    from contextlib import nullcontext
+    from .discovery import SearxngProvider
+
+    if config.SEARXNG_URL:
+        snippets = SearxngProvider(config.SEARXNG_URL, client).snippets(f'"{company}" company about', limit=6)
+    elif key:
+        with nullcontext(client) if client else httpx.Client(timeout=15) as search_client:
+            r = net.get(search_client, "brave", "https://api.search.brave.com/res/v1/web/search",
+                        params={"q": f'"{company}" company about', "count": 6},
+                        headers={"X-Subscription-Token": key, "Accept": "application/json"})
+            r.raise_for_status()
+        snippets = []
+        for res in r.json().get("web", {}).get("results", [])[:6]:
+            text = re.sub(r"<[^>]+>", "", res.get("description") or "").strip()
+            if text:
+                snippets.append({"text": text, "url": res.get("url"), "title": re.sub(r"<[^>]+>", "", res.get("title") or "")})
+    else:
+        return {"available": False, "note": "Set SEARXNG_URL or add a Brave key in Sources for cited research.",
                 "sentences": []}
-    client = client or httpx.Client(timeout=15)
-    r = net.get(client, "brave", "https://api.search.brave.com/res/v1/web/search",
-                params={"q": f'"{company}" company about', "count": 6},
-                headers={"X-Subscription-Token": key, "Accept": "application/json"})
-    r.raise_for_status()
-    snippets = []
-    for res in r.json().get("web", {}).get("results", [])[:6]:
-        text = re.sub(r"<[^>]+>", "", res.get("description") or "").strip()
-        if text:
-            snippets.append({"text": text, "url": res.get("url"), "title": re.sub(r"<[^>]+>", "", res.get("title") or "")})
     gkey = config.GEMINI_API_KEY if gemini_key is None else gemini_key
     if gkey and snippets:
         condensed = _condense(company, snippets, client, gkey)

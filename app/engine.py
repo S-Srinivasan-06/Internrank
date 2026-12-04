@@ -28,7 +28,9 @@ def dedupe(leads: list[dict]) -> list[dict]:
     for l in leads:
         cu = canonical_url(l["url"])
         l = {**l, "canonical_url": cu, "source_type": source_type(l["url"]), "source_host": host_of(l["url"])}
-        if cu not in by_url or len(l.get("text", "")) > len(by_url[cu].get("text", "")):
+        previous = by_url.get(cu)
+        priority = not l.get("reference_lead"), " board: " in l.get("source", ""), len(l.get("text", ""))
+        if previous is None or priority > (not previous.get("reference_lead"), " board: " in previous.get("source", ""), len(previous.get("text", ""))):
             by_url[cu] = l
     best = {}
     for l in by_url.values():
@@ -89,6 +91,9 @@ def process(leads: list[dict], store, demo: bool, today: date | None = None) -> 
     ids = []
     for l in dedupe(leads):
         f = facts.apply_structured(facts.extract(l["title"], l["text"], today), l.get("structured"), today)
+        for key in ("published_at", "opens_at", "reference_lead"):
+            if key in l:
+                f[key] = l[key]
         ev = rules.evaluate(f, store.overrides(l["canonical_url"]), profile, prefs)
         ids.append(store.upsert_listing({
             "canonical_url": l["canonical_url"], "url": l["url"], "title": l["title"], "company": l["company"],
@@ -133,18 +138,23 @@ def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) 
             it["status"] = it["eval"]["status"]
     rejected = [i for i in items if i["status"] == "rejected"]
     kept, fits = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
-    scores = store.bm25([i["id"] for i in kept], fts_query(keywords))
+    query = fts_query(keywords)
+    scores = store.bm25([i["id"] for i in kept], query) if query else {i["id"]: 0 for i in kept}
     out = {"match": [], "needs_verification": []}
     for it in kept:
         if it["id"] not in scores:
             continue  # no keyword hit: not relevant to this search
         blob = f"{it['title']} {it['text']}".lower()
         it["matched_keywords"] = [k for k in keywords if text_has(blob, fts_terms(k))]
-        it["score"] = scores[it["id"]] + 1.0 * SOURCE_RANK[it["source_type"]]  # bm25: lower is better
+        title = it["title"].lower()
+        title_hit = any(text_has(title, fts_terms(k)) for k in it["matched_keywords"])
+        it["score"] = scores[it["id"]] + SOURCE_RANK[it["source_type"]] + (0 if title_hit or not keywords else 2)  # bm25: lower is better
         it["fit"] = fits.get(it["id"])
         out[it["status"]].append(it)
     key = filters.sort_key(p["sort"], fits)
     for k in out:
+        out[k].sort(key=lambda x: x["canonical_url"])
+        out[k].sort(key=lambda x: x["facts"].get("published_at") or x["facts"].get("opens_at") or x["first_seen"], reverse=True)
         out[k].sort(key=lambda x: (key(x), x["score"]))
     out["rejected"] = rejected
     return out
@@ -160,11 +170,15 @@ def sync_boards(store, provider) -> dict:
     return out
 
 
-def search(store, provider, keywords: list[str], filters=None, today=None) -> dict:
+def search(store, provider, keywords: list[str], filters=None, today=None, *, broaden=False) -> dict:
+    keywords = [kw for kw in keywords if fts_terms(kw)]
     leads = provider.search(keywords)
     ids = process(leads, store, provider.name == "demo", today)
     sync_boards(store, provider)
     res = rank(store, ids, keywords, filters)
+    if keywords and broaden and not (res["match"] or res["needs_verification"]):
+        return search(store, provider, [], filters, today)
+    res["browse"] = not bool(fts_query(keywords))
     res["candidate_ids"] = ids
     res["warnings"] = list(getattr(provider, "warnings", []))
     return res

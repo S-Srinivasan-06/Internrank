@@ -51,6 +51,7 @@ log = logging.getLogger("internrank.http")
 # ---------------------------------------------------------------- per-route latency
 _lat: dict[str, deque] = defaultdict(lambda: deque(maxlen=200))
 _count: dict[str, int] = defaultdict(int)
+_errors: dict[str, int] = defaultdict(int)
 _lat_lock = threading.Lock()
 
 
@@ -59,14 +60,17 @@ def route_stats() -> dict:
         out = {}
         for k, d in _lat.items():
             s = sorted(d)
-            out[k] = {"requests": _count[k], "p50_ms": round(s[len(s) // 2], 1),
+            out[k] = {"requests": _count[k], "errors": _errors[k], "p50_ms": round(s[len(s) // 2], 1),
                       "p95_ms": round(s[min(len(s) - 1, int(len(s) * 0.95))], 1)}
         return dict(sorted(out.items()))
 
 
 def _route_key(scope) -> str:
     route = scope.get("route")
-    return f"{scope['method']} {getattr(route, 'path', None) or 'unmatched'}"
+    method = scope["method"]
+    if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
+        method = "OTHER"
+    return f"{method} {getattr(route, 'path', None) or 'unmatched'}"
 
 
 class RequestContext:
@@ -94,10 +98,11 @@ class RequestContext:
         finally:
             ms = (time.perf_counter() - t0) * 1000
             key = _route_key(scope)
-            if not scope["path"].startswith("/static/"):
+            if scope["path"] != "/metrics" and not scope["path"].startswith("/static/"):
                 with _lat_lock:
                     _lat[key].append(ms)
                     _count[key] += 1
+                    _errors[key] += status["code"] >= 500
             # path only: query strings can carry search text, and headers (tokens) are never logged
             log.info("request", extra={"method": scope["method"], "path": scope["path"], "route": key,
                                        "status": status["code"], "ms": round(ms, 1)})
@@ -124,7 +129,12 @@ class TokenBucket:
             return (1 - tokens) / self.rate
 
 
-LIMITS = {"ingest": TokenBucket(capacity=10, per_minute=30), "search": TokenBucket(capacity=5, per_minute=12)}
+LIMITS = {
+    "ingest": TokenBucket(capacity=10, per_minute=30),
+    "search": TokenBucket(capacity=5, per_minute=12),
+    "login": TokenBucket(capacity=5, per_minute=2),
+    "signup": TokenBucket(capacity=2, per_minute=0.5),
+}
 
 
 def limited(bucket: str, request) -> JSONResponse | None:
