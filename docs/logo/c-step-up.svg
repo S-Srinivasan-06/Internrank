@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>InternRank, option C: step up</title>
+  <!-- Three steps rising to the right: moving up a rank. Reads as one solid shape at 16 px. -->
+  <rect x="4" y="4" width="28" height="28" rx="5" fill="#c9bcf7"/>
+  <rect x="0" y="0" width="28" height="28" rx="5" fill="#22212a"/>
+  <path d="M6 22v-5h5.3v-5h5.4V7H22v15H6Z" fill="#fff"/>
+  <rect x="16.7" y="7" width="5.3" height="5" fill="#c9bcf7"/>
+</svg>

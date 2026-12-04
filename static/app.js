@@ -5,6 +5,16 @@ const state = { query: "", keywords: [], source: "", results: { match: [], needs
                 inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null };
 const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
+// Small line icons (one colour, currentColor), instead of text glyphs.
+const svg = d => `<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const IC = {
+  pass: svg('<path d="M2.5 6.3l2.3 2.3 4.7-5"/>'),
+  fail: svg('<path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6"/>'),
+  unknown: svg('<path d="M4.6 4.5a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.2"/><circle cx="6" cy="9.1" r=".35" fill="currentColor"/>'),
+  warn: svg('<path d="M6 2.8v3.8"/><circle cx="6" cy="9" r=".35" fill="currentColor"/>'),
+  info: svg('<circle cx="6" cy="3.2" r=".35" fill="currentColor"/><path d="M6 5.4v3.8"/>'),
+};
+IC.x = IC.fail;
 const api = async (path, opts = {}) => {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -110,7 +120,7 @@ function appliedView() {
       <select class="a-status" aria-label="Status">${STATUSES.map(s => `<option${s === a.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
       <input class="a-next" value="${esc(a.next_step || "")}" placeholder="Next step" maxlength="200" aria-label="Next step">
       <input class="a-date" type="date" value="${esc(a.next_date || "")}" aria-label="Next date">
-      <button class="icon-btn a-del" aria-label="Remove ${esc(a.company)} ${esc(a.role)}">✕</button>
+      <button class="icon-btn a-del" aria-label="Remove ${esc(a.company)} ${esc(a.role)}">${IC.x}</button>
     </div>`).join("");
   return add + (rows || `<div class="empty">No applications yet. Open a listing and use “Mark applied”, or add one above.</div>`) + exportNote();
 }
@@ -150,6 +160,10 @@ function render(quiet = false) {
   if (showRej) $("#rejected").innerHTML = r.rejected.map(j => jobCard(j, "rejected")).join("");
 }
 
+// placeholder cards with the same shape as real ones, so the page doesn't jump when results arrive
+const skeletonRows = n => Array.from({ length: n }, () => `<div class="job skel-card" aria-hidden="true"><div class="avatar skel-box"></div>
+  <div><div class="skel" style="width:55%"></div><div class="skel short" style="width:35%"></div><div class="skel" style="width:70%"></div></div><span></span></div>`).join("");
+
 function moveInk() {
   const t = $(".tab.active"), ink = $(".tab-ink"); if (!t || !ink) return;
   ink.style.width = t.offsetWidth + "px"; ink.style.transform = `translateX(${t.offsetLeft}px)`;
@@ -161,19 +175,21 @@ function renderKeywords() {
   $("#kw-source").textContent = { llm: "Expanded by Gemini", synonym_map: "Expanded with local synonyms",
                                   edited: "Edited by you" }[state.source] || "";
   $("#kw-chips").innerHTML = state.keywords.map((k, i) =>
-    `<span class="chip">${esc(k)}<button type="button" data-i="${i}" aria-label="Remove ${esc(k)}">×</button></span>`).join("");
+    `<span class="chip">${esc(k)}<button type="button" data-i="${i}" aria-label="Remove ${esc(k)}">${IC.x}</button></span>`).join("");
 }
 
 async function runSearch(keywords) {
   const q = $("#q").value.trim();
   if (!q) return;
   state.query = q;
-  $("#list").innerHTML = `<div class="empty">Searching…</div>`;
+  $("#list").innerHTML = skeletonRows(4);
+  $("#list").setAttribute("aria-busy", "true");
   try {
     const res = await api("/api/search", { method: "POST", body: { query: q, keywords, filters: filters() } });
     state.keywords = res.keywords; state.source = res.expansion_source;
     state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
     if (state.tab === "saved") state.tab = "match";
+    $("#list").removeAttribute("aria-busy");
     renderKeywords(); render();
   } catch (e) {
     state.results = { match: [], needs_verification: [], rejected: [] }; state.warnings = [];
@@ -207,11 +223,50 @@ function answerUI(c) {
 }
 async function answer(rule, value) {
   const id = +location.hash.match(/job\/(\d+)/)[1];
-  await api(`/api/listing/${id}/override`, { method: "PUT", body: { rule, value } });
+  const li = $(`#view-detail li[data-rule="${CSS.escape(rule)}"]`);
+  const before = li && li.innerHTML;
+  if (li && value) {                       // optimistic: show the answer now, the server confirms in the background
+    const res = value.result || "pass";
+    li.querySelector(".ic").className = `ic ${res}`; li.querySelector(".ic").innerHTML = IC[res];
+    li.querySelector(".answer").innerHTML = `<span class="you">Set by you</span><span class="fine">saving…</span>`;
+  }
+  try {
+    await api(`/api/listing/${id}/override`, { method: "PUT", body: { rule, value } });
+  } catch (e) {
+    if (li) li.innerHTML = before;
+    toast("Not saved: " + e.message); return;
+  }
   state.dirty = true;
   const y = window.scrollY; await showDetail(id); window.scrollTo(0, y);
   toast(value === null ? "Answer removed" : "Saved. This listing keeps your answer on future runs.");
 }
+
+// ---------- keyboard: / search, j/k move, o or Enter open, Esc back, ? help. Never while typing in a field.
+state.sel = -1;
+function visibleCards() { return [...document.querySelectorAll("#list .job:not(.skel-card), #rejected .job")].filter(c => c.offsetParent); }
+function selectCard(i) {
+  const cards = visibleCards(); if (!cards.length) return;
+  state.sel = Math.max(0, Math.min(cards.length - 1, i));
+  cards.forEach((c, k) => c.classList.toggle("sel", k === state.sel));
+  cards[state.sel].scrollIntoView({ block: "nearest" });
+}
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest("input, select, textarea, [contenteditable]")) {
+    if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  if (document.querySelector("dialog[open]")) return;
+  const onDetail = location.hash.startsWith("#/job/");
+  if (e.key === "/") { e.preventDefault(); if (onDetail) location.hash = "#/"; $("#q").focus(); $("#q").select(); }
+  else if (!onDetail && (e.key === "j" || e.key === "k")) { e.preventDefault(); selectCard(state.sel + (e.key === "j" ? 1 : -1)); }
+  else if (!onDetail && (e.key === "o" || e.key === "Enter") && state.sel >= 0) {
+    const c = visibleCards()[state.sel]; if (c) location.hash = `#/job/${c.dataset.id}`;
+  }
+  else if (onDetail && e.key === "o") { const a = $("#view-detail .btn-primary[href]"); if (a) window.open(a.href, "_blank", "noopener"); }
+  else if (onDetail && e.key === "Escape") location.hash = "#/";
+  else if (e.key === "?") toast("Keys: / search · j / k move · o open · Esc back");
+});
 $("#view-detail").addEventListener("click", async e => {
   const mark = e.target.closest(".mark-applied");
   if (mark && mark.dataset.goto) { state.tab = "applied"; return; }   // the link itself goes back to the list
@@ -240,7 +295,7 @@ $("#view-detail").addEventListener("submit", e => {
 async function showDetail(id) {
   const j = await api(`/api/listing/${id}`);
   const f = j.facts, ev = j.eval;
-  const icon = { pass: "✓", unknown: "?", fail: "✕" };
+  const icon = IC;
   const glancePay = f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/mo`
     : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()}`
     : "Not stated";
@@ -336,7 +391,7 @@ $("#save-search").addEventListener("click", async () => {
   await api("/api/saved", { method: "POST", body: { name, query: state.query, keywords: state.keywords, filters: filters(), schedule_time: state.status.schedule_time } });
   await loadSaved(); toast("Saved · runs daily at " + state.status.schedule_time + " IST");
 });
-document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; render(); }));
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; state.sel = -1; render(); }));
 $("#show-rejected").addEventListener("change", render);
 $("#list").addEventListener("click", async e => {
   const card = e.target.closest(".job");
@@ -492,7 +547,7 @@ async function loadFit(id) {
   if (+location.hash.match(/job\/(\d+)/)?.[1] !== id) return;          // the user moved on
   if (!r.resume) { box.innerHTML = `<div class="panel"><h2>Fit with your résumé</h2><p class="fine">Add your résumé (top bar) to see which skills this posting asks for and which you cover.</p></div>`; return; }
   const f = r.fit, list = (xs, cls) => xs.map(s => `<span class="chip ${cls}">${esc(s)}</span>`).join("");
-  const icon = { pass: "✓", warn: "!", fail: "✕", info: "i" };
+  const icon = IC;
   box.innerHTML = `<div class="panel"><h2>Fit with your résumé${f.score === null ? "" : ` <span class="fit-score">${f.score}/100</span>`}</h2>
       ${f.score === null ? `<p class="fine">${esc(f.note)}</p>` : `
       ${f.required.covered.length + f.required.missing.length ? `<p class="fit-row"><b>Required</b> ${list(f.required.covered, "static")}${list(f.required.missing, "missing")}</p>` : ""}
@@ -513,7 +568,7 @@ function applyStatus(s) {
   $("#demo-toggle").checked = s.demo_mode;
   $("#demo-banner").hidden = !s.demo_mode;
   $("#board-list").innerHTML = s.boards.map((b, i) => `<li><span class="ats">${ATS_NAME[b.ats]}</span><b>${esc(b.company || b.slug)}</b>
-    <span class="slug">${esc(b.slug)}</span><button class="icon-btn" data-i="${i}" aria-label="Remove ${esc(b.company || b.slug)}">✕</button></li>`).join("")
+    <span class="slug">${esc(b.slug)}</span><button class="icon-btn" data-i="${i}" aria-label="Remove ${esc(b.company || b.slug)}">${IC.x}</button></li>`).join("")
     || `<li class="muted">No boards yet.</li>`;
   $("#brave-state").textContent = s.brave ? "A key is saved." : "No key saved.";
   $("#brave-clear").hidden = !s.brave;
@@ -550,7 +605,7 @@ async function loadCompany(id, name, refresh = false) {
     <span class="fine">opens in your browser; InternRank doesn't collect profiles.</span></p>`;
   if (r.status !== "done") { $("#company-box").innerHTML = `<div class="panel"><h2>About ${esc(name)}</h2><p class="fine">Couldn't check the company${r.error ? ": " + esc(r.error) : " in time"}.</p>${people}</div>`; return; }
   const d = r.data, v = d.verification || {}, roles = d.open_roles || {}, res = d.research || {};
-  const icon = { pass: "✓", fail: "✕", unknown: "?" };
+  const icon = IC;
   const verdictCls = { Verified: "st-match", Mismatch: "st-rejected", Unverified: "st-needs_verification" }[v.verdict] || "";
   $("#company-box").innerHTML = `<div class="panel"><h2>About ${esc(name)} ${v.verdict ? `<span class="status-badge ${verdictCls}">${esc(v.verdict)}</span>` : ""}</h2>
       ${v.checks ? `<ul class="checks">${v.checks.map(c => `<li><span class="ic ${c.result}">${icon[c.result] || "?"}</span><div><b>${esc(c.check)}</b>: ${esc(c.detail)}${c.source && /^https?:/.test(c.source) ? ` <a class="src" href="${esc(c.source)}" target="_blank" rel="noopener">source</a>` : ""}</div></li>`).join("")}</ul>` : `<p class="fine">${esc(v.error || "Not checked.")}</p>`}

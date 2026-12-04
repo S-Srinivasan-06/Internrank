@@ -271,3 +271,18 @@ the ETH letter, and any ECG work (none found, so none claimed).
   Inbox, search, saved searches, ingest `new_matches` and overrides all use the saved filters. Tests that check rule
   outcomes now opt into the original preset; new `tests/test_filters.py`. 138 tests pass; keyword eval (original
   preset) unchanged at 21/32 vs 31/32, 0 violations. UI checked in the browser at desktop and mobile widths.
+- 2026-12-04 Claude Code: filter changes re-rank locally (`POST /api/rerank`), so they never hit the search rate limit
+  (browser: 7 changes, all 200, no searches); "closes within N days" excludes closed postings; startup re-check once.
+- 2026-12-04 Claude Code: C3 done. `app/company.py`: Verified/Unverified/Mismatch (site/board name match, RDAP domain
+  age, careers-page link to the board after robots.txt; no website guessed for ATS-hosted postings; MCA not checked:
+  no documented API), open roles from the board, cited research (Brave key needed; optional Gemini condense keeps a
+  sentence only if its quote is in the snippet; tested with mocks only, no keys on this machine), people = links to
+  the owner's own LinkedIn/Google search. Live: Stripe posting → Verified (stripe.com, registered 1995; careers page
+  link "unknown", jobs load by script); Palantir (Lever) → Unverified (website not guessed). Background job + 1-week cache.
+- 2026-12-04 Claude Code: C2 UI: `/api/changes` poll every 30 s (paused when hidden), Status panel (per-source and
+  per-route latency; live: Lever/palantir first fetch 16.3 s for 5.9 MB). C4: decorative gradients and the moving
+  background removed, glyph icons → inline SVG, every transition ≤ 180 ms (reduced motion respected), skeleton rows,
+  optimistic answers, keys `/ j k o Esc ?` (ignored inside fields), three logo options in `docs/logo/` (owner picks),
+  `--char-3` darkened for contrast. Lighthouse 12.8.2 desktop on localhost: Performance 100, Accessibility 100 (was 96
+  before the contrast fix), Best Practices 100. `docs/SCALING.md` has what's built and the 100× upgrade path.
+  148 tests pass. Next: D (ARCHITECTURE.md, DESIGN_QA.md).

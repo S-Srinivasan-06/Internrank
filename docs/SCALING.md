@@ -1,0 +1,33 @@
+# How InternRank holds up, and what changes at scale
+
+The pipeline: **sources → normalise → dedupe → facts → checks → filters → rank → store → UI**. Every stage is a plain
+function (`app/sources.py`, `engine.dedupe`, `facts.extract`, `rules.evaluate`, `filters.passes`, `engine.rank`,
+`store.upsert_listing`), so each can be tested and swapped on its own.
+
+## What is built (and why it earns its place)
+
+| Concern | What it does | Where |
+|---|---|---|
+| Slow work off the request path | In-process job queue (2 worker threads, dedupe by key, results kept 1 h) for company checks and re-checks | `app/jobs.py` |
+| Flaky sources | Timeouts, 2 retries with full jitter, a circuit breaker per source (3 failures → skip for 1 min, doubling to 1 h) | `app/net.py` |
+| Big board downloads | 15-min cache, then `If-None-Match` revalidation. Live on 4 Dec 2026, all three boards answered 304 with 0 bytes (instead of 5.9–15.4 MB). A failing board serves its last good copy. | `app/sources.py` |
+| Abuse and cost | Token buckets: ingest 10 burst / 30 per min, search 5 burst / 12 per min, per client. Filter changes re-rank locally (`/api/rerank`) so they never cost a search. | `app/observe.py`, `app/main.py` |
+| Polling cost | `/api/changes` is three indexed `COUNT`s; an idle poll is byte-identical, so it is answered 304. List endpoints carry weak ETags. | `app/main.py`, `app/store.py` |
+| Static assets | Content-hashed names with `Cache-Control: immutable`, gzip, one preloaded font, no framework | `app/assets.py` |
+| Database | SQLite in WAL mode (readers never wait for the writer), `synchronous=NORMAL`, indexes on every filtered or sorted column, FTS5 for keyword ranking | `app/store.py` |
+| Seeing what happens | JSON log line per request with a request id (echoed as `X-Request-ID`), per-route p50/p95, per-source success/latency/breaker on the Status panel and `/api/sources/health`, `/healthz` | `app/observe.py`, `app/net.py` |
+
+Lighthouse 12.8.2, desktop preset, home page served by the app on this machine (4 Dec 2026): **Performance 100,
+Accessibility 100, Best Practices 100**; FCP 0.3 s, LCP 0.4 s, TBT 0 ms, CLS 0.001, 94 KiB. This was measured on
+localhost, so network latency is not included. Full report: `docs/lighthouse-desktop.json`.
+
+## Upgrade path (not built; what changes at 100× traffic)
+
+| Today | When it stops being enough | Next step |
+|---|---|---|
+| SQLite + FTS5, one process | several writers, or data beyond one machine | **Postgres**: same schema, `tsvector` + GIN index for keyword search (or OpenSearch if ranking needs grow), `INSERT … ON CONFLICT DO NOTHING` for ingest dedupe, connection pooling |
+| In-process job queue | jobs must survive restarts or run on several machines | **Redis + RQ**, or a Postgres jobs table with `SELECT … FOR UPDATE SKIP LOCKED`; the `submit/get` interface stays |
+| In-memory board cache and breakers | more than one API process | **Redis** for the board cache (key `board:<ats>:<slug>` → ETag + body), breaker state and rate-limit buckets, so every replica shares them |
+| One uvicorn process | CPU-bound ranking or many users | **Horizontal API replicas** behind a load balancer. The API is stateless once the cache, queue and limits live in Redis. |
+| Polling `/api/changes` | many open tabs | **Server-Sent Events** from a change feed (Postgres `LISTEN/NOTIFY`), still behind the same endpoint contract |
+| Logs on stdout | more than one machine | ship the JSON lines to a log store; alert on per-source success rate and ingest 4xx/5xx rate |

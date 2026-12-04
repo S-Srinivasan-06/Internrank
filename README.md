@@ -70,6 +70,18 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 - **Search with:** keyword chips suggested from your skills.
 - **Eval:** `python -m eval.resume.score`. Synthetic samples are committed; real résumés and their labels stay in `eval/resume/private/`. See `eval/resume/results.md` and its caveats.
 
+## Company checks (on each listing)
+
+Run in the background and cached for a week per company (`app/company.py`):
+- **Verified / Unverified / Mismatch**, with the reasons: does the posting's site or job board match the company name; how old is the domain (RDAP); does the company's careers page link to the job board (robots.txt is checked first). When a posting is hosted on Lever, Greenhouse or Ashby, the company's own website isn't guessed. Registries such as India's MCA aren't checked: there's no documented public API.
+- **Open roles** at the company, from its job board, internships first.
+- **What sources say**: search-result snippets with their links (needs a Brave key). With a Gemini key they can be condensed, but a sentence is kept only if its quote appears word for word in the snippet. With no key, nothing is shown.
+- **People**: InternRank doesn't collect or store anyone's profile, and doesn't scrape LinkedIn (privacy, and its terms forbid it). Two buttons open a LinkedIn or Google search for the company in your own browser.
+
+## Speed and keys
+
+`/` search · `j` / `k` move · `o` or Enter open · Esc back · `?` help. The page refreshes the Inbox and Applied tabs when something changes (a cheap poll every 30 s, paused in a background tab). Static files are content-hashed and cached for a year. The **Status** section in Sources shows each source's success, latency and whether it is paused. Lighthouse (desktop, localhost): Performance 100, Accessibility 100, Best Practices 100. See [docs/SCALING.md](docs/SCALING.md) for what is built and what changes at 100× traffic.
+
 ## Agents
 
 - **Ingest:** an agent posts openings to `POST /api/ingest` (header `X-Ingest-Token`, schema at `GET /api/ingest/schema`). They go through the same dedupe, facts and rules as a search. Errors name the posting, the field and the fix. See [docs/AGENT_INGEST.md](docs/AGENT_INGEST.md).

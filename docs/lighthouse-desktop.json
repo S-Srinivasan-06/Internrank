@@ -1,0 +1,47 @@
+{
+ "lighthouseVersion": "12.8.2",
+ "fetchTime": "2026-12-04T15:13:19.921Z",
+ "url": "http://127.0.0.1:8014/",
+ "formFactor": "desktop",
+ "throttlingMethod": "simulate",
+ "note": "Trimmed from the full report (screenshots removed). Served by the app on localhost, empty database.",
+ "scores": {
+  "performance": 100,
+  "accessibility": 100,
+  "best-practices": 100
+ },
+ "audits": {
+  "first-contentful-paint": {
+   "score": 1,
+   "value": "0.3\u00a0s"
+  },
+  "largest-contentful-paint": {
+   "score": 1,
+   "value": "0.4\u00a0s"
+  },
+  "total-blocking-time": {
+   "score": 1,
+   "value": "0\u00a0ms"
+  },
+  "cumulative-layout-shift": {
+   "score": 1,
+   "value": "0.001"
+  },
+  "speed-index": {
+   "score": 1,
+   "value": "0.5\u00a0s"
+  },
+  "interactive": {
+   "score": 1,
+   "value": "0.4\u00a0s"
+  },
+  "total-byte-weight": {
+   "score": 1,
+   "value": "Total size was 94\u00a0KiB"
+  },
+  "render-blocking-resources": {
+   "score": 0,
+   "value": "Est savings of 140\u00a0ms"
+  }
+ }
+}
