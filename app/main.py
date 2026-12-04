@@ -15,7 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import company, config, engine, expand, filters, ingest, net, observe, resume, rules, scheduler, tracker
+from . import company, config, engine, llm, expand, filters, ingest, net, observe, resume, rules, scheduler, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -218,7 +218,7 @@ def sources_health():
     by_status: dict[str, int] = {}
     for j in list(jobs.jobs.values()):
         by_status[j.status] = by_status.get(j.status, 0) + 1
-    return {"sources": net.all_stats(), "routes": observe.route_stats(), "jobs": by_status}
+    return {"sources": net.all_stats(), "routes": observe.route_stats(), "jobs": by_status, "llm": llm.status()}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -459,7 +459,7 @@ def export_applications():
 @app.get("/api/status")
 def status():
     c = live_config(store)
-    return {"demo_mode": c["demo"], "boards": c["boards"], "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY),
+    return {"demo_mode": c["demo"], "boards": c["boards"], "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY), "llm_model": llm.model(),
             "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE,
             "floors": {"engineering": config.FLOOR_ENGINEERING, "research": config.FLOOR_RESEARCH}}
 
@@ -488,13 +488,14 @@ def do_search(body: SearchIn, request: Request):
     if limit := observe.limited("search", request):       # each search fans out to every board
         return limit
     exp = {"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
-    from_query = expand.intent(body.query)          # "remote sde in pune" -> remote + India, for this search only
+    # "remote sde in pune" -> remote + India, for this search only (rules, plus what the small model read)
+    from_query = expand.search_filters(body.query, exp.get("llm_filters", {}))
     try:
         res = engine.search(store, get_provider(), exp["keywords"], body.filters | from_query)
     except Exception as e:
         raise HTTPException(502, f"Search provider error: {e}")
-    return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": live_config(store)["demo"],
-            "from_query": from_query, "warnings": res.get("warnings", []), "candidate_ids": res["candidate_ids"],
+    return {"keywords": exp["keywords"], "expansion_source": exp["source"], "model": exp.get("model"),
+            "demo_mode": live_config(store)["demo"], "from_query": from_query, "warnings": res.get("warnings", []), "candidate_ids": res["candidate_ids"],
             **_ranked(res)}
 
 

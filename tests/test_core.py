@@ -188,12 +188,18 @@ def test_expansion_llm_one_call_and_fallback(monkeypatch):
         return httpx.Response(200, json=body)
     out = expand.expand("AI agent intern", client=httpx.Client(transport=httpx.MockTransport(ok)))
     assert out["source"] == "llm" and out["keywords"][0] == "AI agent intern" and len(calls) == 1
+    assert calls[0].headers["x-goog-api-key"] == "test-key" and "key=" not in str(calls[0].url)   # never in the URL
+    # the same search again is answered from memory: no second call
+    assert expand.expand("AI agent intern", client=httpx.Client(transport=httpx.MockTransport(ok)))["source"] == "llm"
+    assert len(calls) == 1
 
     def boom(req):
         calls.append(req)
         return httpx.Response(500)
+    from app import llm
+    llm.reset()
     out = expand.expand("AI agent intern", client=httpx.Client(transport=httpx.MockTransport(boom)))
-    assert out["source"] == "synonym_map" and len(calls) == 2
+    assert out["source"] == "synonym_map" and len(calls) == 3          # one retry on 500, then the local rules
 
 
 # ---------- Brave provider (mocked HTTP; the live API is not reachable from CI)

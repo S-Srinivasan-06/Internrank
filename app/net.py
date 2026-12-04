@@ -86,10 +86,19 @@ def reset():
         _stats.clear()
 
 
-def get(client: httpx.Client, source: str, url: str, *, retries: int = 2, base_delay: float = 0.5,
-        sleep=None, **kw) -> httpx.Response:
-    """GET through the source's breaker, retrying timeouts and retryable statuses with full jitter.
-    A 404 or other 4xx is an answer, not an outage: returned without retry and without tripping the breaker."""
+def get(client: httpx.Client, source: str, url: str, **kw) -> httpx.Response:
+    return request(client, "GET", source, url, **kw)
+
+
+def post(client: httpx.Client, source: str, url: str, **kw) -> httpx.Response:
+    return request(client, "POST", source, url, **kw)
+
+
+def request(client: httpx.Client, method: str, source: str, url: str, *, retries: int = 2, base_delay: float = 0.5,
+            sleep=None, **kw) -> httpx.Response:
+    """A request through the source's breaker, retrying timeouts and retryable statuses with full jitter.
+    A 404 or other 4xx is an answer, not an outage: returned without retry and without tripping the breaker.
+    Never put secrets in the URL: error messages (and the Status panel) include it. Send keys as headers."""
     sleep = sleep or time.sleep
     st = stats(source)
     now = time.time()
@@ -99,7 +108,7 @@ def get(client: httpx.Client, source: str, url: str, *, retries: int = 2, base_d
     for attempt in range(retries + 1):
         t0 = time.perf_counter()
         try:
-            r = client.get(url, **kw)
+            r = client.request(method, url, **kw)
             if r.status_code not in RETRY_STATUSES:
                 st.latencies.append(time.perf_counter() - t0)
                 if r.status_code < 500:

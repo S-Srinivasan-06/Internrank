@@ -78,6 +78,16 @@ Run in the background and cached for a week per company (`app/company.py`):
 - **What sources say**: search-result snippets with their links (needs a Brave key). With a Gemini key they can be condensed, but a sentence is kept only if its quote appears word for word in the snippet. With no key, nothing is shown.
 - **People**: InternRank doesn't collect or store anyone's profile, and doesn't scrape LinkedIn (privacy, and its terms forbid it). Two buttons open a LinkedIn or Google search for the company in your own browser.
 
+## Where the model runs (small open model, optional)
+
+InternRank uses a language model only where a small one is enough and a wrong answer can be caught. Everything that can reject a posting (pay, location, dates, visa, batch) stays rule-based and quotes its evidence.
+
+- **Understanding your search:** one call per search turns your words into 3–5 job-title phrases plus any filters you asked for ("wfh ML internship, must be paid" → remote, paid only). Every filter value is checked against a fixed list, and the exact-word rules always win over the model.
+- **Company summary:** search snippets condensed into short sentences. A sentence is kept only if its quote appears word for word in its source.
+- **Model:** `gemma-4-26b-a4b-it` on the Gemini API by default (an open Gemma 4 model: 26B parameters, about 4B active per token). Gemma 3 27B is no longer listed on the Gemini API docs. Set `GEMINI_MODEL` to change it, and run `python -m app.llm --check` to list the Gemma models your key can call.
+- **Built for small models:** no JSON mode is assumed (replies are parsed from plain text, with or without code fences); there's a self-imposed budget (`LLM_PER_MINUTE`, `LLM_PER_DAY`, since Gemma's limits aren't published); a repeat of the same question within an hour is answered from memory; HTTP 429 or errors fall back to the local rules; the key is sent as a header, never in the URL. The Status panel shows calls, failures, unusable replies and latency.
+- **No key:** the app works the same with local rules.
+
 ## Freshness and plain-word filters
 
 - **No stale results.** Every search asks each job board for its current list (an unchanged board answers 304 in a few bytes). If a board fails, its results are left out with a warning rather than shown from an old copy. A saved posting that its board no longer lists is marked **Taken down** and hidden from the Inbox (Filters → *Hide postings taken down*); in Applied it shows *Posting taken down*.

@@ -172,8 +172,8 @@ window.addEventListener("resize", moveInk);
 document.fonts && document.fonts.ready.then(moveInk);
 function renderKeywords() {
   $("#kw-box").hidden = !state.keywords.length;
-  $("#kw-source").textContent = { llm: "Expanded by Gemini", synonym_map: "Expanded with local synonyms",
-                                  edited: "Edited by you" }[state.source] || "";
+  $("#kw-source").textContent = { llm: `Read by ${state.results.model || "the model"} (keywords and filters)`,
+                                  synonym_map: "Expanded with local synonyms", edited: "Edited by you" }[state.source] || "";
   const fq = state.results.from_query || {};
   const LABEL = { work_mode: { remote: "Remote only", onsite: "On-site only", hybrid: "Hybrid only" },
                   country: { india: "In India", outside_india: "Abroad" } };
@@ -597,7 +597,11 @@ async function loadStatus() {
       : `<p>No source has been called yet. Run a search.</p>`)
     + `<details><summary>Request latency by route</summary><table class="runs"><tr><th>Route</th><th>Requests</th><th>p50</th><th>p95</th></tr>
       ${Object.entries(h.routes).map(([k, r]) => `<tr><td>${esc(k)}</td><td>${r.requests}</td><td>${r.p50_ms} ms</td><td>${r.p95_ms} ms</td></tr>`).join("")}</table></details>`
-    + `<p>Background jobs: ${Object.entries(h.jobs).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "none"}.</p>`;
+    + `<p>Background jobs: ${Object.entries(h.jobs).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "none"}.</p>`
+    + (h.llm.enabled ? `<p>Model <b>${esc(h.llm.model)}</b>: ${h.llm.calls} calls (${h.llm.calls_today} today, cap ${h.llm.limits.per_day}/day, ${h.llm.limits.per_minute}/min),
+        ${h.llm.answered_from_memory} repeats answered from memory, ${h.llm.failed} failed, ${h.llm.bad_json} unusable replies${h.llm.last_ms != null ? `, last call ${h.llm.last_ms} ms` : ""}.
+        ${h.llm.last_error ? `<span class="err">${esc(h.llm.last_error)}</span>` : ""}</p>`
+      : `<p>No model key: keywords and filters come from local rules. Add GEMINI_API_KEY to .env to use ${esc(h.llm.model)}.</p>`);
 }
 
 // ---------- company panel (checked in the background, cached for a week)

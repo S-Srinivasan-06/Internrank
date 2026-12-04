@@ -10,7 +10,13 @@ except ImportError:  # python-dotenv is optional
 
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+# A small open model by default: Gemma 4 26B A4B (26B total, ~4B active per token) on the Gemini API.
+# Gemma 3 27B is no longer listed on the Gemini API docs (checked 4 Dec 2026). Run `python -m app.llm --check`
+# to see which Gemma models your key can call.
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip() or "gemma-4-26b-a4b-it"
+# Self-imposed caps: Google doesn't publish Gemma's per-model limits, so stay well under any plausible free tier.
+LLM_PER_MINUTE = int(os.getenv("LLM_PER_MINUTE", "10") or 10)
+LLM_PER_DAY = int(os.getenv("LLM_PER_DAY", "500") or 500)
 DB_PATH = os.getenv("DB_PATH", "internrank.db")
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
 # Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;
