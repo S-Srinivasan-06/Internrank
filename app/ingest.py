@@ -156,11 +156,16 @@ def to_lead(p: dict, agent: str) -> dict:
             "snippet": text[:240], "source": source, "structured": structured}
 
 
+def empty_result(**kw) -> dict:
+    """Every response body has the same keys, so an agent can parse 200 and 422 the same way."""
+    return {"accepted": 0, "duplicates": 0, "rejected_items": [], "new_matches": [], "warnings": [],
+            "statuses": {"match": 0, "needs_verification": 0, "rejected": 0}, "replay": False} | kw
+
+
 def ingest(store, payload, today: date | None = None) -> tuple[int, dict]:
     """Returns (HTTP status, body). 200 if every posting was valid, 422 if any was not (valid ones still stored)."""
     received = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    result = {"accepted": 0, "duplicates": 0, "rejected_items": [], "new_matches": [], "warnings": [],
-              "statuses": {"match": 0, "needs_verification": 0, "rejected": 0}}
+    result = empty_result()
     env_errors = validate_envelope(payload)
     if env_errors:
         return 422, result | {"rejected_items": env_errors}
@@ -191,6 +196,7 @@ def ingest(store, payload, today: date | None = None) -> tuple[int, dict]:
     result |= {"accepted": len(ids), "duplicates": len(valid) - len(ids), "rejected_items": errors,
                "warnings": warnings, "replay": replay}
     store.record_run(search_id=None, trigger="ingest", agent=agent, ext_run_id=run_id, started_at=received,
+                     checked_at=payload["checked_at"],   # when the agent looked, vs started_at = when we received it
                      status="partial" if errors else "ok", error=f"{len(errors)} invalid field(s)" if errors else None,
                      candidates=len(valid), matches=result["statuses"]["match"],
                      verify=result["statuses"]["needs_verification"], rejected=result["statuses"]["rejected"],

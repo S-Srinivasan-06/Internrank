@@ -40,7 +40,18 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS seen (
   search_id INTEGER, listing_id INTEGER, first_run_id INTEGER, PRIMARY KEY (search_id, listing_id)
 );
+CREATE TABLE IF NOT EXISTS applications (
+  id INTEGER PRIMARY KEY,
+  listing_id INTEGER REFERENCES listings(id),
+  company TEXT NOT NULL, role TEXT NOT NULL, url TEXT,
+  applied_on TEXT, status TEXT NOT NULL, next_step TEXT, next_date TEXT, contact_channel TEXT, notes TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS applications_listing ON applications(listing_id) WHERE listing_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS applications_status ON applications(status);
 """
+APP_FIELDS = ("listing_id", "company", "role", "url", "applied_on", "status", "next_step", "next_date",
+              "contact_channel", "notes")
 
 
 def now_iso():
@@ -60,7 +71,7 @@ class Store:
     def _migrate(self):
         """Columns added after the first release. CREATE TABLE IF NOT EXISTS can't add them to an existing database."""
         cols = {r["name"] for r in self.db.execute("PRAGMA table_info(runs)")}
-        for col in ("agent", "ext_run_id"):   # ingest runs: who sent it, and the agent's own run id
+        for col in ("agent", "ext_run_id", "checked_at"):   # ingest runs: who sent it, its run id, when it checked
             if col not in cols:
                 self.db.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS runs_ext ON runs(agent, ext_run_id)")
@@ -158,6 +169,61 @@ class Store:
         with self.lock:
             return self.db.execute("SELECT 1 FROM runs WHERE agent=? AND ext_run_id=? LIMIT 1",
                                    (agent, ext_run_id)).fetchone() is not None
+
+    def listings_page(self, source_prefix: str | None = None, status: str | None = None,
+                      limit: int = 50, offset: int = 0) -> tuple[list[dict], int]:
+        """Stored listings, newest first, without running a search (the Inbox)."""
+        where, args = ["is_demo = 0"], []
+        if source_prefix:
+            where.append("source LIKE ? ESCAPE '\\'")
+            args.append(source_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        if status:
+            where.append("status = ?")
+            args.append(status)
+        w = " AND ".join(where)
+        with self.lock:
+            total = self.db.execute(f"SELECT COUNT(*) FROM listings WHERE {w}", args).fetchone()[0]
+            rows = self.db.execute(f"SELECT * FROM listings WHERE {w} ORDER BY first_seen DESC, id DESC LIMIT ? OFFSET ?",
+                                   args + [limit, offset]).fetchall()
+        return [_row(r) for r in rows], total
+
+    # --- applications (the tracker; SQLite is the source of truth, the .xlsx is an export)
+    def applications(self) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM applications ORDER BY COALESCE(applied_on, updated_at) DESC, id DESC")]
+
+    def application(self, aid: int) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT * FROM applications WHERE id=?", (aid,)).fetchone()
+        return dict(r) if r else None
+
+    def application_for_listing(self, lid: int) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT * FROM applications WHERE listing_id=?", (lid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_application(self, d: dict) -> int:
+        cols = [c for c in APP_FIELDS if c in d]
+        with self.lock:
+            cur = self.db.execute(f"INSERT INTO applications ({', '.join(cols)}, updated_at) VALUES "
+                                  f"({', '.join('?' * len(cols))}, ?)", [d[c] for c in cols] + [now_iso()])
+            self.db.commit()
+            return cur.lastrowid
+
+    def update_application(self, aid: int, d: dict) -> bool:
+        cols = [c for c in APP_FIELDS if c in d and c != "listing_id"]
+        with self.lock:
+            cur = self.db.execute(f"UPDATE applications SET {''.join(c + '=?, ' for c in cols)}updated_at=? WHERE id=?",
+                                  [d[c] for c in cols] + [now_iso(), aid])
+            self.db.commit()
+            return cur.rowcount == 1
+
+    def delete_application(self, aid: int) -> bool:
+        with self.lock:
+            cur = self.db.execute("DELETE FROM applications WHERE id=?", (aid,))
+            self.db.commit()
+            return cur.rowcount == 1
 
     def listing(self, lid: int) -> dict | None:
         with self.lock:

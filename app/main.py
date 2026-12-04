@@ -4,7 +4,7 @@ import hmac
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,7 +12,10 @@ from pydantic import BaseModel, Field
 
 import json
 
-from . import config, engine, expand, ingest, rules, scheduler
+from datetime import date
+from typing import Literal
+
+from . import config, engine, expand, ingest, rules, scheduler, tracker
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS
 from .store import Store
@@ -75,6 +78,27 @@ class SavedPatch(BaseModel):
     keywords: list[str] | None = None
 
 
+Status = Literal["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"]
+assert list(Status.__args__) == tracker.STATUSES
+
+
+class ApplicationPatch(BaseModel):
+    company: str | None = Field(None, min_length=1, max_length=120)
+    role: str | None = Field(None, min_length=1, max_length=200)
+    url: str | None = Field(None, max_length=2000, pattern=r"^https?://")
+    applied_on: date | None = None
+    status: Status | None = None
+    next_step: str | None = Field(None, max_length=200)
+    next_date: date | None = None
+    contact_channel: str | None = Field(None, max_length=120)
+    notes: str | None = Field(None, max_length=2000)
+
+
+class ApplicationIn(ApplicationPatch):
+    listing_id: int | None = None       # "Mark applied" on a listing: company, role and URL are prefilled from it
+    status: Status = "Applied"
+
+
 def card(it: dict) -> dict:
     f = it["facts"]
     return {k: it.get(k) for k in ("id", "title", "company", "url", "source", "source_host", "source_type",
@@ -127,11 +151,84 @@ async def ingest_postings(request: Request):
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as e:
-        return JSONResponse({"accepted": 0, "duplicates": 0, "new_matches": [], "rejected_items": [ingest.err(
-            None, "body", f"not valid JSON ({str(e)[:120]})", "a UTF-8 JSON object", ingest.example_body())]},
+        return JSONResponse(ingest.empty_result(rejected_items=[ingest.err(
+            None, "body", f"not valid JSON ({str(e)[:120]})", "a UTF-8 JSON object", ingest.example_body())]),
             status_code=422)
     code, out = await run_in_threadpool(ingest.ingest, store, payload)
     return JSONResponse(out, status_code=code)
+
+
+@app.get("/api/listings")
+def list_listings(source: Literal["any", "agent"] = "any", status: Literal["match", "needs_verification", "rejected"] | None = None,
+                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """Stored listings without running a search: the Inbox, where postings sent by agents show up."""
+    items, total = store.listings_page("agent:" if source == "agent" else None, status, limit, offset)
+    out = []
+    for it in items:
+        c = card(it) | {"first_seen": it["first_seen"]}
+        a = store.application_for_listing(it["id"])
+        out.append(c | {"application_status": a["status"] if a else None})
+    return {"items": out, "total": total, "limit": limit, "offset": offset}
+
+
+# --- application tracker
+def _db_date(v):
+    return v.isoformat() if isinstance(v, date) else v
+
+
+def _export() -> dict:
+    return tracker.export_xlsx([tracker.with_flags(a) for a in store.applications()], config.TRACKER_PATH)
+
+
+@app.get("/api/applications")
+def list_applications():
+    return [tracker.with_flags(a) for a in store.applications()]
+
+
+@app.post("/api/applications")
+def add_application(body: ApplicationIn):
+    d = {k: _db_date(v) for k, v in body.model_dump(exclude_unset=True).items()}
+    d.setdefault("status", "Applied")
+    if body.listing_id is not None:
+        it = store.listing(body.listing_id)
+        if not it:
+            raise HTTPException(404, "No such listing.")
+        existing = store.application_for_listing(body.listing_id)
+        if existing:   # "Mark applied" twice is not an error: return the one already tracked
+            return {"application": tracker.with_flags(existing), "existing": True, "export": None}
+        d.setdefault("company", it["company"])
+        d.setdefault("role", it["title"])
+        d.setdefault("url", it["url"])
+    if not d.get("company") or not d.get("role"):
+        raise HTTPException(422, "company and role are required when there is no listing_id.")
+    if d["status"] != "Saved":
+        d.setdefault("applied_on", engine.today_ist().isoformat())
+    aid = store.add_application(d)
+    return {"application": tracker.with_flags(store.application(aid)), "existing": False, "export": _export()}
+
+
+@app.patch("/api/applications/{aid}")
+def patch_application(aid: int, body: ApplicationPatch):
+    d = {k: _db_date(v) for k, v in body.model_dump(exclude_unset=True).items()}
+    for k in ("company", "role", "status"):
+        if k in d and d[k] is None:
+            raise HTTPException(422, f"{k} can't be empty.")
+    if not store.application(aid):
+        raise HTTPException(404, "No such application.")
+    store.update_application(aid, d)
+    return {"application": tracker.with_flags(store.application(aid)), "export": _export()}
+
+
+@app.delete("/api/applications/{aid}")
+def delete_application(aid: int):
+    if not store.delete_application(aid):
+        raise HTTPException(404, "No such application.")
+    return {"ok": True, "export": _export()}
+
+
+@app.post("/api/applications/export")
+def export_applications():
+    return _export()
 
 
 @app.get("/api/status")
@@ -181,7 +278,9 @@ def listing(lid: int):
     if not it:
         raise HTTPException(404, "Not found")
     ov = store.overrides(it["canonical_url"])
-    return it | {"overrides": ov, "facts": rules.apply_overrides(it["facts"], ov)}
+    a = store.application_for_listing(lid)
+    return it | {"overrides": ov, "facts": rules.apply_overrides(it["facts"], ov),
+                 "application": tracker.with_flags(a) if a else None}
 
 
 @app.put("/api/listing/{lid}/override")

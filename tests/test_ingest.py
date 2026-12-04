@@ -203,6 +203,18 @@ def test_each_call_is_recorded_as_a_run(api):
     run = st.db.execute("SELECT * FROM runs").fetchone()
     assert (run["trigger"], run["agent"], run["ext_run_id"], run["status"]) == ("ingest", "dots", "dots-2026-12-04T09:00", "partial")
     assert run["candidates"] == 1 and run["search_id"] is None
+    assert run["checked_at"] == "2026-12-04T09:00:00+05:30"
+
+
+def test_every_body_has_the_same_keys(api):
+    client, _ = api
+    keys = set(ingest.empty_result())
+    bodies = [post(client, batch([posting("f14")])),                                   # 200
+              post(client, batch([{"title": "x"}])),                                    # 422, item errors
+              post(client, {"postings": []}),                                           # 422, envelope errors
+              client.post("/api/ingest", content=b"[", headers={"X-Ingest-Token": TOKEN})]  # 422, bad JSON
+    assert [r.status_code for r in bodies] == [200, 422, 422, 422]
+    assert all(set(r.json()) == keys for r in bodies)
 
 
 def test_schema_endpoint_and_its_example_is_accepted(api):
@@ -224,4 +236,4 @@ def test_old_database_gets_the_new_run_columns(tmp_path):
     db.close()
     st = Store(str(path))
     cols = {r["name"] for r in st.db.execute("PRAGMA table_info(runs)")}
-    assert {"agent", "ext_run_id"} <= cols
+    assert {"agent", "ext_run_id", "checked_at"} <= cols

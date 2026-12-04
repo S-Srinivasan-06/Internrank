@@ -1,12 +1,15 @@
 // InternRank front end: plain JS, no build step.
 const $ = (s, el = document) => el.querySelector(s);
 const state = { query: "", keywords: [], source: "", results: { match: [], needs_verification: [], rejected: [] },
-                tab: "match", saved: [], status: null, newIds: new Set() };
+                tab: "match", saved: [], status: null, newIds: new Set(),
+                inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null };
+const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
 const api = async (path, opts = {}) => {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  if (!r.ok) { const d = (await r.json().catch(() => ({}))).detail;
+    throw new Error(Array.isArray(d) ? d.map(x => `${x.loc.at(-1)}: ${x.msg}`).join("; ") : d || r.statusText); }
   return r.json();
 };
 const STOP = new Set("i want a an the for in on of to and with looking find me some any role roles job jobs position positions remote paid work working please that is are internships internship intern interns".split(" "));
@@ -48,9 +51,11 @@ function deadlineTag(j) {
 const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const demoBadge = j => j.is_demo ? `<span class="src-demo">Demo</span>` : "";
 function jobCard(j, kind) {
-  const isNew = state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "<span></span>";
+  const isNew = j.application_status ? `<span class="tag applied-tag">${esc(j.application_status)}</span>`
+    : state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "<span></span>";
   let note = "";
-  if (kind === "match") note = `<div class="note">Matched ${j.matched_keywords.map(esc).join(", ")}</div>`;
+  if (kind === "inbox") kind = j.status;
+  if (kind === "match" && (j.matched_keywords || []).length) note = `<div class="note">Matched ${j.matched_keywords.map(esc).join(", ")}</div>`;
   if (kind === "needs_verification") note = `<div class="note verify">Confirm: ${j.reasons.map(r => esc(r.rule).toLowerCase()).join(", ")}</div>`;
   if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}">
@@ -69,22 +74,70 @@ const HELP = {
   match: "Passed every hard rule. Ranked by keyword relevance; direct postings above reposts.",
   needs_verification: "Nothing failed, but something couldn't be confirmed from the posting text.",
   saved: "Runs daily while the app is open. If it was closed at run time, it catches up on next start.",
+  inbox: "Postings sent by your agents, newest first, with the same rule checks as a search.",
+  applied: "Everything you have applied to. The spreadsheet is rewritten after every change.",
 };
-function render() {
+
+// ---------- inbox (stored listings) and applied (tracker)
+async function loadInbox(more = false) {
+  const off = more ? state.inbox.items.length : 0;
+  const r = await api(`/api/listings?source=${state.inbox.source}&limit=50&offset=${off}`);
+  state.inbox = { ...state.inbox, items: more ? state.inbox.items.concat(r.items) : r.items, total: r.total };
+  render();
+}
+async function loadApps() { state.apps = await api("/api/applications"); render(); }
+function inboxView() {
+  const { items, total, source } = state.inbox;
+  const pick = `<div class="inbox-src seg"><label><input type="radio" name="inbox-src" value="agent" ${source === "agent" ? "checked" : ""}><span>From agents</span></label>
+    <label><input type="radio" name="inbox-src" value="any" ${source === "any" ? "checked" : ""}><span>Everything stored</span></label></div>`;
+  if (!items.length) return pick + `<div class="empty">${source === "agent" ? "Nothing from agents yet. See docs/AGENT_INGEST.md to connect one." : "Nothing stored yet."}</div>`;
+  return pick + items.map(j => jobCard(j, "inbox")).join("")
+    + (items.length < total ? `<button class="btn btn-sm more" id="inbox-more">Show more (${total - items.length})</button>` : "");
+}
+const exportNote = () => { const e = state.lastExport; if (!e) return "";
+  return e.ok ? `<p class="fine">Spreadsheet updated: ${esc(e.rows)} row${e.rows === 1 ? "" : "s"}.</p>` : `<p class="fine err">${esc(e.error)}</p>`; };
+function appliedView() {
+  const add = `<form id="app-add" class="app-add" autocomplete="off">
+    <input name="company" placeholder="Company" required maxlength="120" aria-label="Company">
+    <input name="role" placeholder="Role" required maxlength="200" aria-label="Role">
+    <input name="url" type="url" placeholder="https://… (optional)" maxlength="2000" aria-label="Posting URL">
+    <button class="btn btn-sm btn-primary">Add</button></form>`;
+  const rows = state.apps.map(a => `<div class="app-row${a.stale ? " stale" : ""}" data-aid="${a.id}">
+      <div class="app-main"><b>${a.listing_id ? `<a href="#/job/${a.listing_id}">${esc(a.role)}</a>` : esc(a.role)}</b>
+        <span class="co">${esc(a.company)}${a.applied_on ? ` · applied ${fmtDate(a.applied_on)}` : ""}</span>
+        ${a.stale ? `<span class="ghost" title="Applied, and no update for over 21 days">Ghosted?</span>` : ""}</div>
+      <select class="a-status" aria-label="Status">${STATUSES.map(s => `<option${s === a.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <input class="a-next" value="${esc(a.next_step || "")}" placeholder="Next step" maxlength="200" aria-label="Next step">
+      <input class="a-date" type="date" value="${esc(a.next_date || "")}" aria-label="Next date">
+      <button class="icon-btn a-del" aria-label="Remove ${esc(a.company)} ${esc(a.role)}">✕</button>
+    </div>`).join("");
+  return add + (rows || `<div class="empty">No applications yet. Open a listing and use “Mark applied”, or add one above.</div>`) + exportNote();
+}
+async function patchApp(aid, body) {
+  const a = state.apps.find(x => x.id === aid), before = { ...a };
+  Object.assign(a, body); render(true);                   // optimistic: show it now, undo if the server refuses
+  try { const r = await api(`/api/applications/${aid}`, { method: "PATCH", body });
+        Object.assign(a, r.application); state.lastExport = r.export; render(true); }
+  catch (e) { Object.assign(a, before); render(true); toast("Not saved: " + e.message); }
+}
+function render(quiet = false) {
   const r = state.results;
   $("#c-match").textContent = r.match.length;
   $("#c-verify").textContent = r.needs_verification.length;
   $("#c-saved").textContent = state.saved.length;
+  $("#c-inbox").textContent = state.inbox.total;
+  $("#c-applied").textContent = state.apps.length;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
   $("#tab-help").textContent = HELP[state.tab];
-  const w = state.tab === "saved" ? [] : (state.warnings || []);
+  const w = ["match", "needs_verification"].includes(state.tab) ? (state.warnings || []) : [];
   $("#warnings").hidden = !w.length;
   $("#warnings").innerHTML = w.length ? `<b>Some sources failed</b> (others still searched): ${w.map(esc).join(" · ")}` : "";
   moveInk();
   const list = $("#list");
-  list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter");
-  if (state.tab === "saved") {
-    list.innerHTML = savedView();
+  if (!quiet) { list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter"); }
+  const views = { saved: savedView, inbox: inboxView, applied: appliedView };
+  if (views[state.tab]) {
+    list.innerHTML = views[state.tab]();
     $("#rejected-wrap").hidden = true;
     return;
   }
@@ -157,7 +210,19 @@ async function answer(rule, value) {
   const y = window.scrollY; await showDetail(id); window.scrollTo(0, y);
   toast(value === null ? "Answer removed" : "Saved. This listing keeps your answer on future runs.");
 }
-$("#view-detail").addEventListener("click", e => {
+$("#view-detail").addEventListener("click", async e => {
+  const mark = e.target.closest(".mark-applied");
+  if (mark && mark.dataset.goto) { state.tab = "applied"; return; }   // the link itself goes back to the list
+  if (mark) {
+    const lid = +mark.dataset.lid;
+    mark.disabled = true; mark.textContent = "Tracked · Applied";       // optimistic; undone if the server refuses
+    try { const r = await api("/api/applications", { method: "POST", body: { listing_id: lid } });
+          state.lastExport = r.export; await loadApps(); loadInbox();
+          if (r.export && !r.export.ok) toast(r.export.error); else toast("Added to Applied");
+          mark.outerHTML = `<a class="btn mark-applied done" href="#/" data-goto="applied">Tracked · ${esc(r.application.status)}</a>`; }
+    catch (err) { mark.disabled = false; mark.textContent = "Mark applied"; toast("Not saved: " + err.message); }
+    return;
+  }
   const li = e.target.closest("li[data-rule]"); if (!li) return;
   const rule = li.dataset.rule;
   if (e.target.classList.contains("ans-wrong")) { e.target.hidden = true; li.querySelector(".fix").hidden = false; }
@@ -211,6 +276,8 @@ async function showDetail(id) {
         <dt>Source</dt><dd>${esc(srcType)}</dd>
         <dt>First seen</dt><dd>${new Date(j.first_seen).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</dd>
       </dl><a class="btn btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener">Open original posting ${ARROW}</a>
+      ${j.application ? `<a class="btn mark-applied done" href="#/" data-goto="applied">Tracked · ${esc(j.application.status)}</a>`
+                      : `<button type="button" class="btn mark-applied" data-lid="${j.id}">Mark applied</button>`}
       <p class="lead">A result is a lead. Confirm details on the posting.</p></div></aside>
     </div>`;
   window.scrollTo(0, 0);
@@ -269,6 +336,14 @@ document.querySelectorAll("input[name=work_mode],input[name=role_type]").forEach
 $("#list").addEventListener("click", async e => {
   const card = e.target.closest(".job");
   if (card) { location.hash = `#/job/${card.dataset.id}`; return; }
+  if (e.target.id === "inbox-more") { e.target.textContent = "Loading…"; return loadInbox(true); }
+  const row = e.target.closest(".app-row");
+  if (row && e.target.classList.contains("a-del")) {
+    const aid = +row.dataset.aid, a = state.apps.find(x => x.id === aid);
+    if (!confirm(`Remove “${a.role}” at ${a.company} from the tracker?`)) return;
+    const r = await api(`/api/applications/${aid}`, { method: "DELETE" });
+    state.lastExport = r.export; await loadApps(); return;
+  }
   const box = e.target.closest(".saved"); if (!box) return;
   const sid = +box.dataset.sid, s = state.saved.find(x => x.id === sid);
   if (e.target.classList.contains("s-run")) {
@@ -283,7 +358,24 @@ $("#list").addEventListener("click", async e => {
     if (confirm(`Delete “${s.name}”?`)) { await api(`/api/saved/${sid}`, { method: "DELETE" }); await loadSaved(); }
   }
 });
+$("#list").addEventListener("submit", async e => {
+  if (e.target.id !== "app-add") return;
+  e.preventDefault();
+  const f = new FormData(e.target), body = { company: f.get("company").trim(), role: f.get("role").trim() };
+  if (f.get("url").trim()) body.url = f.get("url").trim();
+  try { const r = await api("/api/applications", { method: "POST", body }); state.lastExport = r.export; await loadApps(); }
+  catch (err) { toast("Not added: " + err.message); }
+});
 $("#list").addEventListener("change", async e => {
+  if (e.target.name === "inbox-src") { state.inbox.source = e.target.value; return loadInbox(); }
+  const row = e.target.closest(".app-row");
+  if (row) {
+    const aid = +row.dataset.aid;
+    if (e.target.classList.contains("a-status")) return patchApp(aid, { status: e.target.value });
+    if (e.target.classList.contains("a-next")) return patchApp(aid, { next_step: e.target.value.trim() || null });
+    if (e.target.classList.contains("a-date")) return patchApp(aid, { next_date: e.target.value || null });
+    return;
+  }
   const box = e.target.closest(".saved"); if (!box) return;
   const sid = +box.dataset.sid;
   if (e.target.classList.contains("s-enabled")) await api(`/api/saved/${sid}`, { method: "PATCH", body: { enabled: e.target.checked } });
@@ -296,7 +388,7 @@ function route() {
   const m = location.hash.match(/^#\/job\/(\d+)/);
   if (m) showDetail(+m[1]);
   else {
-    $("#view-detail").hidden = true; $("#view-search").hidden = false;
+    $("#view-detail").hidden = true; $("#view-search").hidden = false; render();
     if (state.dirty && state.query) { state.dirty = false; runSearch(state.keywords); }
   }
 }
@@ -347,5 +439,5 @@ $("#brave-clear").addEventListener("click", () => saveSettings({ brave_key: "" }
   $("#floor-eng").textContent = inr(s.floors.engineering);
   $("#floor-res").textContent = inr(s.floors.research);
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
-  await loadSaved(); route(); render();
+  await Promise.all([loadSaved(), loadInbox(), loadApps()]); route(); render();
 })();
