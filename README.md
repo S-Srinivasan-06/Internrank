@@ -53,3 +53,7 @@ app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py
 static/  index.html · app.js · styles.css
 tests/   eval/   docs/screenshots/
 ```
+
+## Design notes
+
+The UI uses three colours (white, lavender, charcoal), with one muted red kept for rejections. It has square corners, 1px charcoal borders and small offset shadows that grow on hover. Transitions take 200 ms and use Tailwind's `ease-in-out` curve. The background is a faint dot-and-diagonal pattern that drifts slowly, and it switches off under `prefers-reduced-motion`. Body text is Roboto. Headings use Comic Sans MS where it is installed and fall back to the bundled Comic Neue. Both fonts are served from `static/fonts/` (SIL OFL), so the app makes no request to Google Fonts.

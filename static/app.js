@@ -18,12 +18,11 @@ const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const toast = msg => { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); };
 const filters = () => ({ work_mode: $("input[name=work_mode]:checked").value, role_type: $("input[name=role_type]:checked").value });
 
-const COLORS = ["#1f6f5c", "#3b5bdb", "#a3476b", "#b26a00", "#5b4bb7", "#0b7285", "#6b7a2c", "#c2410c"];
 const avatar = name => {
   const clean = name.replace(/\(.*?\)/g, "").trim();
   const init = clean.split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const col = COLORS[[...clean].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
-  return `<div class="avatar" style="background:${col}">${esc(init)}</div>`;
+  const k = [...clean].reduce((a, c) => a + c.charCodeAt(0), 0) % 4;   // four tones from the palette
+  return `<div class="avatar av-${k}">${esc(init)}</div>`;
 };
 function daysLeft(iso) {
   if (!iso) return null;
@@ -66,7 +65,7 @@ function jobCard(j, kind) {
         <span class="tag">${j.role_type === "research" ? "Research" : "Engineering"}</span></div>
       ${extra}
     </div>
-    <div class="job-right">${isNew}<span class="score">${esc(j.source_host)}</span></div>
+    <div class="job-right">${isNew}<span class="score">${esc(j.source_host)}</span><span class="arrow">→</span></div>
   </article>`;
 }
 
