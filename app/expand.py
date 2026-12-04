@@ -1,0 +1,106 @@
+"""Keyword expansion: plain English or keywords in, an editable keyword list out.
+
+At most one optional LLM call per search. Without a key, or if the call fails, a local synonym map is used.
+"""
+import json
+import re
+
+import httpx
+
+from . import config
+
+STOP = {"i", "want", "a", "an", "the", "for", "in", "on", "of", "to", "and", "with", "looking", "find", "me",
+        "some", "any", "role", "roles", "job", "jobs", "position", "positions", "remote", "paid", "work",
+        "working", "please", "that", "is", "are", "internships", "internship", "intern", "interns"}
+
+# concept pattern -> related search phrases
+SYNONYMS = [
+    (r"\bai agents?\b|agentic|\bagents?\b", ["LLM intern", "LangGraph intern", "AI engineer intern", "agentic AI intern"]),
+    (r"\bllm\b|large language|genai|generative", ["LLM application intern", "generative AI intern", "LLM intern"]),
+    (r"machine learning|\bml\b", ["machine learning intern", "ML engineering intern", "data science intern"]),
+    (r"small models?|text classif|\bnlp\b", ["NLP intern", "text classification intern", "machine learning intern"]),
+    (r"computer vision|\bcv\b|\bvision\b|\bimage\b|opencv", ["computer vision intern", "OpenCV intern", "image dataset intern"]),
+    (r"backend|back-end|\bapi\b|fastapi", ["backend intern", "Python backend intern", "FastAPI intern", "software engineering intern"]),
+    (r"software|\bswe\b|developer|\bsde\b", ["software engineering intern", "software developer intern", "backend intern"]),
+    (r"research", ["research intern", "research fellowship", "research assistant"]),
+    (r"\beeg\b|\becg\b|time.?series|biomedical|seizure", ["time series ML intern", "EEG intern", "biomedical signal intern"]),
+    (r"\bquant", ["quantitative research intern", "quant intern"]),
+    (r"data scien|analytics", ["data science intern", "machine learning intern"]),
+    (r"full.?stack", ["full stack intern", "software engineering intern"]),
+]
+MAX_KEYWORDS = 6
+
+
+def literal(query: str) -> list[str]:
+    """The query itself, cleaned: what a plain keyword search would use."""
+    q = " ".join(query.split())
+    return [q] if q else []
+
+
+def local_expand(query: str) -> list[str]:
+    low = query.lower()
+    out = literal(query)
+    for pat, phrases in SYNONYMS:
+        if re.search(pat, low):
+            out += phrases
+    return _dedupe(out)[:MAX_KEYWORDS]
+
+
+def llm_expand(query: str, client: httpx.Client | None = None) -> list[str] | None:
+    """One Gemini call. Returns None on any failure so the caller falls back to the local map."""
+    if not config.GEMINI_API_KEY:
+        return None
+    prompt = ("Expand this internship search into at most 5 short job-title style search phrases "
+              "(each ending in 'intern' or 'internship'), covering common synonyms and specific tools. "
+              "Return only a JSON array of strings.\nSearch: " + query)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent"
+    try:
+        c = client or httpx.Client(timeout=12)
+        r = c.post(url, params={"key": config.GEMINI_API_KEY},
+                   json={"contents": [{"parts": [{"text": prompt}]}],
+                         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}})
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        items = json.loads(text)
+        items = [str(x).strip() for x in items if str(x).strip()][:5]
+        return _dedupe(literal(query) + items)[:MAX_KEYWORDS] if items else None
+    except Exception:
+        return None
+
+
+def expand(query: str, use_llm: bool = True, client=None) -> dict:
+    if use_llm:
+        kws = llm_expand(query, client)
+        if kws:
+            return {"keywords": kws, "source": "llm"}
+    return {"keywords": local_expand(query), "source": "synonym_map"}
+
+
+def _dedupe(items):
+    seen, out = set(), []
+    for k in items:
+        key = k.lower().strip()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(k.strip())
+    return out
+
+
+def fts_terms(keyword: str) -> list[str]:
+    toks = re.findall(r"[a-z0-9]+", keyword.lower())
+    return [t for t in toks if t not in STOP]
+
+
+def fts_query(keywords: list[str]) -> str:
+    """OR across keywords; within a keyword all terms must appear (prefix match)."""
+    parts = []
+    for k in keywords:
+        terms = fts_terms(k)
+        if terms:
+            parts.append("(" + " AND ".join(f'"{t}"*' for t in terms) + ")")
+    return " OR ".join(parts)
+
+
+def text_has(blob: str, terms: list[str]) -> bool:
+    """Every term appears at the start of a word (mirrors the FTS prefix query)."""
+    return bool(terms) and all(re.search(r"\b" + re.escape(t), blob) for t in terms)

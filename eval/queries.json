@@ -1,0 +1,19 @@
+{
+ "note": "Relevance labels written by hand from the fixture text before running the evaluation. 'relevant' = the role fits the query, whether or not it is eligible. 'ineligible' = fixtures that break a hard rule, labelled independently of the rules engine.",
+ "ineligible": {"f08": "remote, US only", "f09": "unpaid", "f10": "₹15,000 below engineering floor", "f12": "₹25,000 below engineering floor",
+                "f13": "in person, starts Jan 2027", "f15": "London, no visa sponsorship", "f20": "closed", "f22": "remote, EU only",
+                "f25": "on-campus only", "f29": "up to ₹30,000, ceiling below floor"},
+ "duplicates": {"f18": "LinkedIn repost of f02", "f19": "tracking-param copy of f03"},
+ "queries": [
+  {"q": "AI agent intern", "relevant": ["f32", "f03", "f27", "f17", "f08", "f09", "f22"]},
+  {"q": "computer vision", "relevant": ["f04", "f05", "f16", "f21", "f23"]},
+  {"q": "backend developer", "relevant": ["f06", "f31", "f14", "f28", "f10", "f13"]},
+  {"q": "LLM application", "relevant": ["f03", "f17", "f32", "f27", "f22"]},
+  {"q": "machine learning", "relevant": ["f02", "f11", "f26", "f12", "f15", "f20"]},
+  {"q": "research internship", "relevant": ["f04", "f07", "f11", "f23", "f24", "f25"]},
+  {"q": "EEG time series", "relevant": ["f26"]},
+  {"q": "FastAPI", "relevant": ["f31", "f03", "f06", "f10"]},
+  {"q": "quant", "relevant": ["f24"]},
+  {"q": "text classification small models", "relevant": ["f02", "f11"]}
+ ]
+}

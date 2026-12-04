@@ -1,0 +1,134 @@
+"""The one search pipeline used by interactive search, Run now and the daily schedule.
+
+expand (once) -> provider leads -> canonicalise + dedupe -> extract facts -> hard rules -> store
+-> rank eligible results with FTS5/BM25. Rejected listings are never ranked.
+"""
+import re
+from datetime import date, datetime, timezone, timedelta
+
+from . import config, facts, rules
+from .canon import canonical_url, host_of, source_type, SOURCE_RANK
+from .expand import fts_query, fts_terms, text_has
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def today_ist() -> date:
+    return datetime.now(IST).date()
+
+
+def _norm(s: str) -> str:
+    s = re.sub(r"\(fictional\)|repost\.?", "", (s or "").lower())
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def dedupe(leads: list[dict]) -> list[dict]:
+    """Same canonical URL -> one lead. Same title+company on different hosts -> keep the direct source."""
+    by_url = {}
+    for l in leads:
+        cu = canonical_url(l["url"])
+        l = {**l, "canonical_url": cu, "source_type": source_type(l["url"]), "source_host": host_of(l["url"])}
+        if cu not in by_url or len(l.get("text", "")) > len(by_url[cu].get("text", "")):
+            by_url[cu] = l
+    best = {}
+    for l in by_url.values():
+        key = (_norm(l["title"]), _norm(l["company"]))
+        cur = best.get(key)
+        if cur is None or SOURCE_RANK[l["source_type"]] < SOURCE_RANK[cur["source_type"]]:
+            best[key] = l
+    return list(best.values())
+
+
+NAMES = {"IN": "India", "US": "United States", "EU": "EU", "CH": "Switzerland", "GB": "UK", "SG": "Singapore",
+         "DE": "Germany", "CA": "Canada"}
+
+
+def location_summary(f: dict) -> str:
+    loc = f["location"]
+    mode = {"remote": "Remote", "onsite": "On-site", "hybrid": "Hybrid"}.get(loc["mode"], "Mode unknown")
+    if loc["mode"] == "remote":
+        allowed = loc["remote_allowed"]
+        if allowed is None:
+            return f"{mode} · countries not stated"
+        return f"{mode} · " + ("worldwide" if "*" in allowed else f"{'/'.join(NAMES.get(a, a) for a in allowed)} only")
+    return f"{mode} · {NAMES.get(loc['country'], loc['country']) if loc['country'] else 'country not stated'}"
+
+
+def process(leads: list[dict], store, demo: bool, today: date | None = None) -> list[int]:
+    today = today or today_ist()
+    ids = []
+    for l in dedupe(leads):
+        f = facts.extract(l["title"], l["text"], today)
+        ev = rules.evaluate(f)
+        ids.append(store.upsert_listing({
+            "canonical_url": l["canonical_url"], "url": l["url"], "title": l["title"], "company": l["company"],
+            "source": l.get("source", ""), "source_host": l["source_host"], "source_type": l["source_type"],
+            "text": l["text"], "snippet": l.get("snippet", ""), "facts": f, "eval": ev, "status": ev["status"],
+            "pay_monthly_inr": f["pay"].get("monthly_inr"), "deadline": f["opening"].get("deadline"),
+            "location_summary": location_summary(f), "is_demo": 1 if demo else 0}))
+    return list(dict.fromkeys(ids))
+
+
+def apply_filters(item: dict, filters: dict) -> bool:
+    """Optional user filters on top of the hard rules (they can only narrow results)."""
+    mode = filters.get("work_mode", "any")
+    lm = item["facts"]["location"]["mode"]
+    if mode == "remote" and lm != "remote":
+        return False
+    if mode == "in_person" and lm not in ("onsite", "hybrid"):
+        return False
+    rt = filters.get("role_type", "any")
+    if rt != "any" and item["facts"]["role_type"] != rt:
+        return False
+    return True
+
+
+def rank(store, ids: list[int], keywords: list[str], filters: dict | None = None) -> dict:
+    filters = filters or {}
+    items = [store.listing(i) for i in ids]
+    rejected = [i for i in items if i["status"] == "rejected"]
+    eligible = [i for i in items if i["status"] != "rejected" and apply_filters(i, filters)]
+    scores = store.bm25([i["id"] for i in eligible], fts_query(keywords))
+    out = {"match": [], "needs_verification": []}
+    for it in eligible:
+        if it["id"] not in scores:
+            continue  # eligible but no keyword hit: not relevant to this search
+        blob = f"{it['title']} {it['text']}".lower()
+        it["matched_keywords"] = [k for k in keywords if text_has(blob, fts_terms(k))]
+        it["score"] = scores[it["id"]] + 1.0 * SOURCE_RANK[it["source_type"]]  # bm25: lower is better
+        out[it["status"]].append(it)
+    for k in out:
+        out[k].sort(key=lambda x: x["score"])
+    out["rejected"] = rejected
+    return out
+
+
+def search(store, provider, keywords: list[str], filters=None, today=None) -> dict:
+    leads = provider.search(keywords)
+    ids = process(leads, store, provider.name == "demo", today)
+    res = rank(store, ids, keywords, filters)
+    res["candidate_ids"] = ids
+    return res
+
+
+def run_saved(store, provider, sid: int, trigger: str, today=None) -> dict:
+    """Run now and the daily schedule both call this. New = never seen by this saved search before."""
+    s = store.saved(sid)
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        res = search(store, provider, s["keywords"], s["filters"] or {}, today)
+        eligible_ids = [i["id"] for i in res["match"] + res["needs_verification"]]
+        run_id = store.record_run(search_id=sid, trigger=trigger, started_at=started, status="ok", error=None,
+                                  candidates=len(res["candidate_ids"]), matches=len(res["match"]),
+                                  verify=len(res["needs_verification"]), rejected=len(res["rejected"]), new_ids=[])
+        new = store.mark_seen(sid, eligible_ids, run_id)
+        store.db.execute("UPDATE runs SET new_ids=? WHERE id=?", (str(new).replace(" ", ""), run_id))
+        store.update_saved(sid, last_run_at=started, last_status="ok", last_error=None, last_new=len(new),
+                           last_matches=len(res["match"]), last_verify=len(res["needs_verification"]))
+        return {"ok": True, "run_id": run_id, "new_ids": new, "matches": len(res["match"]),
+                "needs_verification": len(res["needs_verification"]), "rejected": len(res["rejected"])}
+    except Exception as e:  # recorded, shown in the UI, never crashes the scheduler
+        store.record_run(search_id=sid, trigger=trigger, started_at=started, status="error", error=str(e)[:300],
+                         candidates=0, matches=0, verify=0, rejected=0, new_ids=[])
+        store.update_saved(sid, last_run_at=started, last_status="error", last_error=str(e)[:300], last_new=0)
+        return {"ok": False, "error": str(e)}

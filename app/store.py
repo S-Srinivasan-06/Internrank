@@ -1,0 +1,149 @@
+"""SQLite storage: listings (+ FTS5 index), saved searches, runs and seen-sets."""
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS listings (
+  id INTEGER PRIMARY KEY,
+  canonical_url TEXT UNIQUE NOT NULL,
+  url TEXT NOT NULL, title TEXT, company TEXT, source TEXT, source_host TEXT, source_type TEXT,
+  text TEXT, snippet TEXT, facts TEXT, eval TEXT, status TEXT,
+  pay_monthly_inr INTEGER, deadline TEXT, location_summary TEXT, is_demo INTEGER DEFAULT 0,
+  first_seen TEXT, last_seen TEXT
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS listings_fts USING fts5(
+  title, company, text, content='listings', content_rowid='id', tokenize='porter unicode61'
+);
+CREATE TRIGGER IF NOT EXISTS listings_ai AFTER INSERT ON listings BEGIN
+  INSERT INTO listings_fts(rowid, title, company, text) VALUES (new.id, new.title, new.company, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS listings_au AFTER UPDATE ON listings BEGIN
+  INSERT INTO listings_fts(listings_fts, rowid, title, company, text) VALUES ('delete', old.id, old.title, old.company, old.text);
+  INSERT INTO listings_fts(rowid, title, company, text) VALUES (new.id, new.title, new.company, new.text);
+END;
+CREATE TABLE IF NOT EXISTS saved_searches (
+  id INTEGER PRIMARY KEY, name TEXT, query TEXT, keywords TEXT, filters TEXT,
+  schedule_time TEXT DEFAULT '14:00', enabled INTEGER DEFAULT 1,
+  last_run_at TEXT, last_status TEXT, last_error TEXT, last_new INTEGER, last_matches INTEGER,
+  last_verify INTEGER, last_scheduled_date TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY, search_id INTEGER, trigger TEXT, started_at TEXT, status TEXT, error TEXT,
+  candidates INTEGER, matches INTEGER, verify INTEGER, rejected INTEGER, new_ids TEXT
+);
+CREATE TABLE IF NOT EXISTS seen (
+  search_id INTEGER, listing_id INTEGER, first_run_id INTEGER, PRIMARY KEY (search_id, listing_id)
+);
+"""
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, path: str):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        with self.lock:
+            self.db.executescript(SCHEMA)
+            self.db.commit()
+
+    # --- listings
+    def upsert_listing(self, d: dict) -> int:
+        with self.lock:
+            cur = self.db.execute("SELECT id, source_type FROM listings WHERE canonical_url=?", (d["canonical_url"],))
+            row = cur.fetchone()
+            cols = ["url", "title", "company", "source", "source_host", "source_type", "text", "snippet", "facts",
+                    "eval", "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo"]
+            vals = [d[c] if not isinstance(d[c], (dict, list)) else json.dumps(d[c]) for c in cols]
+            if row:
+                self.db.execute(f"UPDATE listings SET {', '.join(c + '=?' for c in cols)}, last_seen=? WHERE id=?",
+                                vals + [now_iso(), row["id"]])
+                lid = row["id"]
+            else:
+                cur = self.db.execute(
+                    f"INSERT INTO listings (canonical_url, {', '.join(cols)}, first_seen, last_seen) "
+                    f"VALUES (?, {', '.join('?' * len(cols))}, ?, ?)", [d["canonical_url"]] + vals + [now_iso(), now_iso()])
+                lid = cur.lastrowid
+            self.db.commit()
+            return lid
+
+    def listing(self, lid: int) -> dict | None:
+        with self.lock:
+            r = self.db.execute("SELECT * FROM listings WHERE id=?", (lid,)).fetchone()
+        return _row(r)
+
+    def bm25(self, ids: list[int], fts: str) -> dict[int, float]:
+        if not ids or not fts:
+            return {}
+        q = f"SELECT rowid, bm25(listings_fts, 5.0, 2.0, 1.0) AS s FROM listings_fts WHERE listings_fts MATCH ? AND rowid IN ({','.join('?' * len(ids))})"
+        with self.lock:
+            return {r["rowid"]: r["s"] for r in self.db.execute(q, [fts] + ids)}
+
+    # --- saved searches
+    def saved(self, sid=None):
+        with self.lock:
+            if sid is None:
+                return [_row(r) for r in self.db.execute("SELECT * FROM saved_searches ORDER BY id")]
+            return _row(self.db.execute("SELECT * FROM saved_searches WHERE id=?", (sid,)).fetchone())
+
+    def add_saved(self, name, query, keywords, filters, schedule_time):
+        with self.lock:
+            cur = self.db.execute("INSERT INTO saved_searches (name, query, keywords, filters, schedule_time, created_at) VALUES (?,?,?,?,?,?)",
+                                  (name, query, json.dumps(keywords), json.dumps(filters), schedule_time, now_iso()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def update_saved(self, sid, **kw):
+        if not kw:
+            return
+        with self.lock:
+            self.db.execute(f"UPDATE saved_searches SET {', '.join(k + '=?' for k in kw)} WHERE id=?",
+                            [json.dumps(v) if isinstance(v, (list, dict)) else v for v in kw.values()] + [sid])
+            self.db.commit()
+
+    def delete_saved(self, sid):
+        with self.lock:
+            self.db.execute("DELETE FROM saved_searches WHERE id=?", (sid,))
+            self.db.execute("DELETE FROM seen WHERE search_id=?", (sid,))
+            self.db.commit()
+
+    # --- runs / seen
+    def record_run(self, **kw) -> int:
+        with self.lock:
+            cur = self.db.execute(f"INSERT INTO runs ({', '.join(kw)}) VALUES ({', '.join('?' * len(kw))})",
+                                  [json.dumps(v) if isinstance(v, list) else v for v in kw.values()])
+            self.db.commit()
+            return cur.lastrowid
+
+    def mark_seen(self, sid, listing_ids, run_id) -> list[int]:
+        """Returns the ids that this saved search had never seen before."""
+        new = []
+        with self.lock:
+            for lid in listing_ids:
+                cur = self.db.execute("INSERT OR IGNORE INTO seen (search_id, listing_id, first_run_id) VALUES (?,?,?)", (sid, lid, run_id))
+                if cur.rowcount:
+                    new.append(lid)
+            self.db.commit()
+        return new
+
+    def runs(self, sid, limit=10):
+        with self.lock:
+            return [_row(r) for r in self.db.execute("SELECT * FROM runs WHERE search_id=? ORDER BY id DESC LIMIT ?", (sid, limit))]
+
+
+def _row(r):
+    if r is None:
+        return None
+    d = dict(r)
+    for k in ("facts", "eval", "keywords", "filters", "new_ids"):
+        if d.get(k):
+            try:
+                d[k] = json.loads(d[k])
+            except (TypeError, ValueError):
+                pass
+    return d

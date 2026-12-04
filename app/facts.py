@@ -1,0 +1,224 @@
+"""Extract eligibility facts from posting text.
+
+Everything returned here is evidence-backed: each fact keeps the phrase it came from. When the text
+does not say something, the fact is None (unknown), never a guess. Live search snippets usually leave
+most facts unknown, which is why they land in "Needs verification".
+"""
+import re
+from datetime import date, timedelta
+
+from . import config
+
+CUR = [  # (regex, code)
+    (r"₹|\bINR\b|\bRs\.?(?=\s?\d)", "INR"), (r"US\$|\bUSD\b|\$", "USD"), (r"€|\bEUR\b", "EUR"),
+    (r"£|\bGBP\b", "GBP"), (r"\bCHF\b", "CHF"), (r"\bSGD\b|S\$", "SGD"), (r"\bCAD\b|C\$", "CAD"),
+    (r"\bAUD\b|A\$", "AUD"),
+]
+NUM = r"(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*([kK]|\s?lakh|\s?LPA)?"
+PERIODS = [
+    (r"per\s+month|/\s?month|/\s?mo\b|a\s+month|monthly|p\.?m\.?\b|/month", "month"),
+    (r"per\s+hour|/\s?h(?:ou)?r\b|an\s+hour|hourly", "hour"),
+    (r"per\s+week|/\s?week|weekly", "week"),
+    (r"per\s+(?:year|annum)|/\s?y(?:ea)?r\b|annually|a\s+year|\bLPA\b|p\.?a\.?\b", "year"),
+    (r"\btotal\b|for\s+the\s+(?:whole|entire)\s+(?:programme|program|internship|fellowship)", "total"),
+]
+MONTH_HOURS, WEEKS_PER_MONTH = 160, 4.33
+
+
+def _num(s: str, unit: str | None) -> float:
+    v = float(s.replace(",", ""))
+    u = (unit or "").strip().lower()
+    if u == "k":
+        v *= 1_000
+    elif u in ("lakh", "lpa"):
+        v *= 100_000
+    return v
+
+
+def parse_pay(text: str) -> dict:
+    t = " ".join(text.split())
+    low = t.lower()
+    if re.search(r"\bunpaid\b|no\s+stipend|without\s+stipend|\bvolunteer\b", low):
+        return {"status": "unpaid", "monthly_inr": None, "evidence": _snip(t, r"unpaid|no stipend|without stipend|volunteer")}
+    for cur_re, code in CUR:
+        for m in re.finditer(rf"(up\s*to\s*)?(?:{cur_re})\s?{NUM}(?:\s*(?:-|–|to)\s*(?:{cur_re})?\s?{NUM})?", t, re.I):
+            upto = bool(m.group(1))
+            lo = _num(m.group(2), m.group(3))
+            hi = _num(m.group(4), m.group(5)) if m.group(4) else None
+            if hi is not None and m.group(5) is None and m.group(3):
+                hi = _num(m.group(4), m.group(3))  # "₹40k-60k" style: unit written once
+            tail = t[m.end(): m.end() + 40]
+            unit_lpa = (m.group(3) or "").strip().upper() == "LPA"
+            period = "year" if unit_lpa else None
+            for p_re, p in PERIODS:
+                if period is None and re.search(p_re, tail, re.I):
+                    period = p
+            months = None
+            if period == "total":
+                dm = re.search(r"(\d+|two|three|four|six)[\s-]+months?", low)
+                words = {"two": 2, "three": 3, "four": 4, "six": 6}
+                if dm:
+                    months = int(words.get(dm.group(1), dm.group(1)))
+            evidence = _clip(t, m.start(), m.end() + 30)
+            if upto and hi is None:
+                # "up to X": X is a ceiling, the guaranteed amount is unknown.
+                return {"status": "upto_only", "monthly_inr": None, "ceiling": lo, "currency": code,
+                        "period": period, "evidence": evidence}
+            if period is None or (period == "total" and not months):
+                return {"status": "unclear_period", "monthly_inr": None, "currency": code, "min": lo,
+                        "evidence": evidence}
+            monthly = {"month": lo, "hour": lo * MONTH_HOURS, "week": lo * WEEKS_PER_MONTH,
+                       "year": lo / 12, "total": lo / months if months else None}[period]
+            return {"status": "known", "monthly_inr": round(monthly * config.INR_PER[code]),
+                    "min": lo, "max": hi, "currency": code, "period": period, "months": months,
+                    "evidence": evidence}
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:LPA|lakhs? per annum)", t, re.I)
+    if m:
+        lo = float(m.group(1)) * 100_000
+        return {"status": "known", "monthly_inr": round(lo / 12), "min": lo, "max": None, "currency": "INR",
+                "period": "year", "months": None, "evidence": _clip(t, m.start(), m.end() + 10)}
+    if re.search(r"\bpaid\b|stipend", low):
+        return {"status": "paid_amount_unknown", "monthly_inr": None, "evidence": _snip(t, r"paid|stipend")}
+    return {"status": "unknown", "monthly_inr": None, "evidence": None}
+
+
+COUNTRY_WORDS = {
+    "IN": r"india|bengaluru|bangalore|mumbai|hyderabad|pune|delhi|gurugram|gurgaon|noida|chennai|kolkata|ahmedabad",
+    "US": r"united states|\busa\b|\bu\.s\.?\b|\bus\b(?!\s*\$)|new york|san francisco|seattle|boston|california|texas",
+    "CH": r"switzerland|zurich|zürich|geneva|lausanne",
+    "GB": r"united kingdom|\buk\b|london|cambridge|oxford|edinburgh",
+    "SG": r"singapore", "DE": r"germany|berlin|munich|münchen", "CA": r"canada|toronto|vancouver",
+}
+
+
+def parse_location(text: str) -> dict:
+    low = " ".join(text.split()).lower()
+    mode = None
+    if re.search(r"\bhybrid\b", low):
+        mode = "hybrid"
+    elif re.search(r"\bremote\b|work from home|\bwfh\b", low):
+        mode = "remote"
+    elif re.search(r"on-?site|in-?office|in person|in-person|relocat", low):
+        mode = "onsite"
+    allowed, ev = None, None
+    m = re.search(r"(us|u\.s\.|united states)[\s-]*(only|based only|residents only)|must (be|reside)\s+(based|located|living)?\s*in the (us|united states)|authori[sz]ed to work in the (us|united states)", low)
+    if m:
+        allowed, ev = ["US"], m.group(0)
+    m2 = re.search(r"(anywhere in|from anywhere in|remote[^.]{0,20}|open to candidates[^.]{0,20})\s*india|india[\s-]*(only|based)", low)
+    if m2 and not allowed:
+        allowed, ev = ["IN"], m2.group(0)
+    m3 = re.search(r"(work from )?anywhere in the world|worldwide|globally remote|any country", low)
+    if m3 and not allowed:
+        allowed, ev = ["*"], m3.group(0)
+    m4 = re.search(r"(eu|europe|european)[\s-]*(only|residents only|time ?zones? only)", low)
+    if m4 and not allowed:
+        allowed, ev = ["EU"], m4.group(0)
+    country = None
+    for code, pat in COUNTRY_WORDS.items():
+        if re.search(pat, low):
+            country = code
+            break
+    return {"mode": mode, "remote_allowed": allowed, "country": country, "evidence": ev}
+
+
+MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def parse_start(text: str) -> dict:
+    low = " ".join(text.split()).lower()
+    if re.search(r"summer\s*(of\s*)?2027", low):
+        return {"summer_2027": True, "evidence": _snip(text, r"summer\s*(of\s*)?2027")}
+    m = re.search(r"(?:start|begin|from|joining|programme|program|internship)[^.]{0,40}?\b(\d{1,2}\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{4})", low)
+    if m:
+        mon, yr = MONTHS[m.group(2)], int(m.group(3))
+        return {"summer_2027": yr == 2027 and 5 <= mon <= 8, "evidence": m.group(0)}
+    m = re.search(r"summer\s*(of\s*)?(20\d\d)", low)
+    if m:
+        return {"summer_2027": False, "evidence": m.group(0)}
+    if re.search(r"immediate(ly)?|asap|start now", low):
+        return {"summer_2027": False, "evidence": _snip(text, r"immediate|asap|start now")}
+    return {"summer_2027": None, "evidence": None}
+
+
+def parse_visa(text: str) -> dict:
+    low = " ".join(text.split()).lower()
+    neg = re.search(r"no visa sponsorship|not (?:able|eligible) to sponsor|unable to sponsor|cannot sponsor|does not sponsor|sponsorship (?:is )?not available|must (?:already )?(?:have|hold) (?:existing )?(?:work authori[sz]ation|right to work)", low)
+    if neg:
+        return {"support": False, "evidence": neg.group(0)}
+    pos = re.search(r"visa (?:sponsorship|support)[^.]{0,20}(?:available|provided|offered)|we (?:will )?sponsor|visa (?:costs?|fees?)[^.]{0,30}covered|travel and visa|work permit[^.]{0,30}(?:provided|supported|arranged)|relocation and visa support", low)
+    if pos:
+        return {"support": True, "evidence": pos.group(0)}
+    return {"support": None, "evidence": None}
+
+
+def _parse_date(s: str, today: date) -> date | None:
+    s = s.lower().strip()
+    m = re.search(r"(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})?", s) or \
+        re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,\s*(\d{4}))?", s)
+    if not m:
+        m2 = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
+        return date(int(m2.group(1)), int(m2.group(2)), int(m2.group(3))) if m2 else None
+    g = m.groups()
+    if g[0].isdigit():
+        day, mon, yr = int(g[0]), MONTHS[g[1][:3]], g[2]
+    else:
+        mon, day, yr = MONTHS[g[0][:3]], int(g[1]), g[2]
+    if yr:
+        return date(int(yr), mon, day)
+    d = date(today.year, mon, day)
+    return d if d >= today - timedelta(days=1) else date(today.year + 1, mon, day)
+
+
+def parse_opening(text: str, today: date) -> dict:
+    low = " ".join(text.split()).lower()
+    closed = re.search(r"no longer accepting|applications? (?:are |have )?closed|position (?:has been )?filled|this job (?:has )?expired", low)
+    if closed:
+        return {"open": False, "deadline": None, "evidence": closed.group(0)}
+    m = re.search(r"(?:apply by|deadline|applications? close[sd]?(?: on)?|apply before|last date)[:\s]+([^.;\n]{3,40})", low)
+    if m:
+        d = _parse_date(m.group(1), today)
+        if d:
+            return {"open": d >= today, "deadline": d.isoformat(), "evidence": m.group(0)}
+    return {"open": None, "deadline": None, "evidence": None}
+
+
+def role_type(title: str, text: str = "") -> str:
+    blob = f"{title} {text[:200]}".lower()
+    if re.search(r"research|fellowship|\blab\b|scientist|\bra\b|reproduc", title.lower()):
+        return "research"
+    if re.search(r"research (?:intern|assistant|fellow)", blob):
+        return "research"
+    return "engineering"
+
+
+def campus_flags(text: str) -> dict:
+    low = text.lower()
+    on = re.search(r"on-campus|(?:current|enrolled) students of [a-z .]+ only|internal (?:candidates|students) only|open only to [a-z ]+ university students", low)
+    return {"on_campus": bool(on), "evidence": on.group(0) if on else None}
+
+
+def extract(title: str, text: str, today: date) -> dict:
+    blob = f"{title}. {text}"
+    return {"pay": parse_pay(blob), "location": parse_location(blob), "start": parse_start(blob),
+            "visa": parse_visa(blob), "opening": parse_opening(blob, today),
+            "role_type": role_type(title, text), "campus": campus_flags(blob)}
+
+
+def _clip(t: str, start: int, end: int) -> str:
+    """Evidence span widened/trimmed to whole words."""
+    end = min(len(t), end)
+    while start > 0 and t[start - 1].isalnum():
+        start -= 1
+    seg = t[start:end]
+    if end < len(t) and " " in seg:
+        seg = seg[: seg.rfind(" ")]
+    return seg.strip(" ,;")
+
+
+def _snip(text: str, pat: str, width: int = 40) -> str | None:
+    m = re.search(pat, text, re.I)
+    if not m:
+        return None
+    s = max(0, m.start() - width)
+    s = text.find(" ", s) + 1 if s > 0 and " " in text[s:m.start()] else s
+    return _clip(text, s, m.end() + width)

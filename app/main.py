@@ -1,0 +1,128 @@
+"""InternRank: local-only internship search and ranking. Run: uvicorn app.main:app --reload"""
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config, engine, expand, scheduler
+from .providers import get_provider
+from .store import Store
+
+STATIC = Path(__file__).resolve().parent.parent / "static"
+store = Store(config.DB_PATH)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(scheduler.loop(store, get_provider))
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="InternRank", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+class SearchIn(BaseModel):
+    query: str = Field(min_length=1, max_length=200)
+    keywords: list[str] | None = None   # edited keywords from the UI; skips expansion
+    filters: dict = {}
+    use_llm: bool = True
+
+
+class SavedIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    query: str
+    keywords: list[str]
+    filters: dict = {}
+    schedule_time: str = config.SCHEDULE_TIME
+
+
+class SavedPatch(BaseModel):
+    enabled: bool | None = None
+    schedule_time: str | None = None
+    keywords: list[str] | None = None
+
+
+def card(it: dict) -> dict:
+    f = it["facts"]
+    return {k: it.get(k) for k in ("id", "title", "company", "url", "source", "source_host", "source_type",
+                                   "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo",
+                                   "matched_keywords", "snippet")} | {
+        "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
+        "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass"]}
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/status")
+def status():
+    return {"demo_mode": config.DEMO_MODE, "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY),
+            "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE,
+            "floors": {"engineering": config.FLOOR_ENGINEERING, "research": config.FLOOR_RESEARCH}}
+
+
+@app.post("/api/expand")
+def do_expand(body: SearchIn):
+    return expand.expand(body.query, body.use_llm)
+
+
+@app.post("/api/search")
+def do_search(body: SearchIn):
+    exp = {"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
+    try:
+        res = engine.search(store, get_provider(), exp["keywords"], body.filters)
+    except Exception as e:
+        raise HTTPException(502, f"Search provider error: {e}")
+    return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": config.DEMO_MODE,
+            "match": [card(i) for i in res["match"]],
+            "needs_verification": [card(i) for i in res["needs_verification"]],
+            "rejected": [card(i) for i in res["rejected"]]}
+
+
+@app.get("/api/listing/{lid}")
+def listing(lid: int):
+    it = store.listing(lid)
+    if not it:
+        raise HTTPException(404, "Not found")
+    return it
+
+
+@app.get("/api/saved")
+def list_saved():
+    return [s | {"runs": store.runs(s["id"], 5)} for s in store.saved()]
+
+
+@app.post("/api/saved")
+def add_saved(body: SavedIn):
+    sid = store.add_saved(body.name, body.query, body.keywords, body.filters, body.schedule_time)
+    return store.saved(sid)
+
+
+@app.patch("/api/saved/{sid}")
+def patch_saved(sid: int, body: SavedPatch):
+    if not store.saved(sid):
+        raise HTTPException(404, "Not found")
+    upd = {k: (int(v) if isinstance(v, bool) else v) for k, v in body.model_dump().items() if v is not None}
+    store.update_saved(sid, **upd)
+    return store.saved(sid)
+
+
+@app.delete("/api/saved/{sid}")
+def delete_saved(sid: int):
+    store.delete_saved(sid)
+    return {"ok": True}
+
+
+@app.post("/api/saved/{sid}/run")
+def run_now(sid: int):
+    if not store.saved(sid):
+        raise HTTPException(404, "Not found")
+    return engine.run_saved(store, get_provider(), sid, "manual")
