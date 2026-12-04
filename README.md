@@ -44,10 +44,16 @@ Ranges use the lower bound. Foreign pay uses fixed approximate rates in `app/con
 
 Save a search, then use **Run now** or the daily schedule (default **14:00 IST**). Both use the same runner. A listing is flagged new only the first time a saved search sees it. **Schedules run only while this app is running**; if it was closed at 14:00, the search runs the next time you start it that day.
 
+## Agents
+
+- **Ingest:** an agent posts openings to `POST /api/ingest` (header `X-Ingest-Token`, schema at `GET /api/ingest/schema`). They go through the same dedupe, facts and rules as a search. Errors name the posting, the field and the fix. See [docs/AGENT_INGEST.md](docs/AGENT_INGEST.md).
+- **Bridge:** Claude Code and Codex hand each other tasks through `.bridge/`. See [docs/BRIDGE.md](docs/BRIDGE.md).
+- **Health:** `GET /healthz` returns 200 when the database answers, and 503 otherwise.
+
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 34 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini
+pytest -q                 # 60 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
 
@@ -56,8 +62,9 @@ Result on the demo fixtures (local synonym map, no LLM): **31/32** relevant resu
 ## Layout
 
 ```
-app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility)
+app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest)
       expand.py · sources.py (Greenhouse, Lever, Ashby) · providers.py (Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
+tools/   bridge.py (Claude Code ↔ Codex task queue, see .bridge/)
 static/  index.html · app.js · styles.css
 tests/   eval/   docs/screenshots/
 ```

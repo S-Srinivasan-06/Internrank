@@ -223,3 +223,8 @@ the ETH letter, and any ECG work (none found, so none claimed).
   server `claude-code` (tool calls need approval, refused under `codex exec`); Codex 0.162.1 has no MCP server mode. Round
   trip: Codex filed "Add GET /healthz", Claude Code built it (`Store.ping`, 2 tests, 41 passed), status done, Codex
   confirmed. See `docs/BRIDGE.md`. Next: task B1.
+- 2026-12-04 Claude Code: B1 done. `POST /api/ingest` + `GET /api/ingest/schema` (`app/ingest.py`): token check before
+  reading the body, 1 MB / 100-posting caps, per-item errors `{index, field, problem, expected, example}`, per-URL
+  idempotency (agent copies never overwrite stored listings), runs recorded with `agent`/`ext_run_id` (migration for old
+  DBs). 18 tests, 60 total pass; live check against a temp DB on a running server. `docs/AGENT_INGEST.md` has the dots
+  prompt. Not tested: dots itself reaching the app. Next: B2 (tracker).
