@@ -51,6 +51,16 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 - **Spreadsheet:** after every change the tracker is written to `TRACKER_PATH` (default `data/applications.xlsx`, gitignored). It has a frozen header, filters, a status dropdown, date formats, a colour per status, and a **Summary** sheet with formulas (counts by status, response rate = OA/Interview/Offer/Rejected ÷ everything except Saved). SQLite stays the source of truth, so edit in the app; the file is rewritten. If the file is open in Excel, the change is still saved and the app says the export was skipped.
 - The **Inbox** tab lists stored postings without running a search, including everything agents sent.
 
+## Your résumé (optional, stays on this computer)
+
+**Résumé** in the top bar reads a PDF or DOCX (`app/resume.py`). It runs two PDF text extractors (pypdf, pdfminer), joins words that one of them splits ("SRINIV ASAN"), and keeps the cleaner text. It finds the sections, your degree, institution and graduation year, and your skills with names normalised (pytorch → PyTorch). The file and parsed profile are saved in `data/resume/` and the local database, both gitignored.
+
+- **Eligible batch rule:** when a posting names graduation years ("2026/2027 batch only") and your résumé gives yours, a pass/fail check is added. When the posting says nothing, no check is added, so no listing drops to "needs verification" because of it.
+- **Fit (0–100):** the skills the posting asks for (required vs preferred), which ones you cover, and what's missing. It sits next to the rule status and never changes it.
+- **ATS check:** whether the extractors agree, the standard headings, dates, reading order (e.g. right-aligned dates read out of place), the keyword gap (exact, word variant, other name, missing) and wording (em/en dashes, stock phrases). Plain checks, not any vendor's score.
+- **Search with:** keyword chips suggested from your skills.
+- **Eval:** `python -m eval.resume.score`. Synthetic samples are committed; real résumés and their labels stay in `eval/resume/private/`. See `eval/resume/results.md` and its caveats.
+
 ## Agents
 
 - **Ingest:** an agent posts openings to `POST /api/ingest` (header `X-Ingest-Token`, schema at `GET /api/ingest/schema`). They go through the same dedupe, facts and rules as a search. Errors name the posting, the field and the fix. See [docs/AGENT_INGEST.md](docs/AGENT_INGEST.md).
@@ -60,7 +70,8 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 68 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz, tracker + xlsx export
+pytest -q                 # 89 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz, tracker + xlsx export, résumé parser, fit, ATS check, batch rule
+python -m eval.resume.score   # résumé parser: section F1, skills recall, education, fit vs your ratings -> eval/resume/results.md
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
 
@@ -69,7 +80,7 @@ Result on the demo fixtures (local synonym map, no LLM): **31/32** relevant resu
 ## Layout
 
 ```
-app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest) · tracker.py (applications, xlsx)
+app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest) · tracker.py (applications, xlsx) · resume.py (parser, fit, ATS check)
       expand.py · sources.py (Greenhouse, Lever, Ashby) · providers.py (Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
 tools/   bridge.py (Claude Code ↔ Codex task queue, see .bridge/)
 static/  index.html · app.js · styles.css

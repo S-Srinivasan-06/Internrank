@@ -265,6 +265,7 @@ async function showDetail(id) {
         </div>
         ${state.keywords.length ? `<div class="panel"><h2>Keywords in posting</h2><div class="chips-row">${state.keywords.map(k =>
           `<span class="chip ${kwHit(k, hay) ? "static" : "plain"}" title="${kwHit(k, hay) ? "Found in posting" : "Not found"}">${esc(k)}</span>`).join("")}</div></div>` : ""}
+        <div id="fit-box"><div class="panel"><h2>Fit with your résumé</h2><p class="fine">Checking…</p></div></div>
         <div class="panel"><h2>Posting</h2><p class="posting">${esc(j.text)}</p></div>
       </div>
       <aside><div class="panel glance"><h2>At a glance</h2><dl>
@@ -281,6 +282,7 @@ async function showDetail(id) {
       <p class="lead">A result is a lead. Confirm details on the posting.</p></div></aside>
     </div>`;
   window.scrollTo(0, 0);
+  loadFit(id);
 }
 
 // ---------- saved searches
@@ -393,6 +395,60 @@ function route() {
   }
 }
 window.addEventListener("hashchange", route);
+
+// ---------- résumé
+function resumeView(r) {
+  if (!r.uploaded) return `<p class="fine">No résumé yet.</p>`;
+  const e = r.education || {};
+  return `<dl class="resume-dl">
+      <dt>File</dt><dd>${esc(r.filename)} <span class="muted">read with ${esc(r.extractor)}</span></dd>
+      <dt>Education</dt><dd>${esc(e.degree || "degree not found")}${e.institution ? ", " + esc(e.institution) : ""}${e.grad_year ? ` · graduates <b>${e.grad_year}</b>` : " · graduation year not found"}</dd>
+      <dt>Sections</dt><dd>${r.sections.map(esc).join(", ")}</dd>
+      ${r.split_words_fixed.length ? `<dt>Fixed</dt><dd>Joined split words: ${r.split_words_fixed.map(esc).join(", ")}</dd>` : ""}
+    </dl>
+    <h3>Skills <span class="muted">${r.skills.length} listed, ${r.all_skills.length} found in total</span></h3>
+    <div class="chips-row">${r.all_skills.map(s => `<span class="chip plain">${esc(s)}</span>`).join("")}</div>
+    <h3>Search with</h3>
+    <div class="chips-row">${r.suggested_keywords.map(k => `<button type="button" class="chip kw-suggest">${esc(k)}</button>`).join("")}</div>
+    <p><button type="button" id="resume-del" class="btn btn-sm btn-quiet">Remove résumé</button></p>`;
+}
+async function openResume() { $("#resume-out").innerHTML = resumeView(await api("/api/resume")); $("#resume-sheet").showModal(); }
+$("#open-resume").addEventListener("click", openResume);
+$("#resume-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = $("#resume-file").files[0]; if (!f) return;
+  $("#resume-out").innerHTML = `<p class="fine">Reading…</p>`;
+  const r = await fetch("/api/resume", { method: "POST", body: f, headers: { "X-Filename": f.name } });
+  const body = await r.json();
+  if (!r.ok) { $("#resume-out").innerHTML = `<p class="fine err">${esc(body.detail || r.statusText)}</p>`; return; }
+  $("#resume-out").innerHTML = resumeView(body);
+  toast(`Read. ${body.listings_rechecked} stored listing${body.listings_rechecked === 1 ? "" : "s"} re-checked.`);
+  state.dirty = true; loadInbox();
+});
+$("#resume-out").addEventListener("click", async e => {
+  if (e.target.classList.contains("kw-suggest")) {
+    $("#resume-sheet").close(); $("#q").value = e.target.textContent; location.hash = "#/"; runSearch(null);
+  } else if (e.target.id === "resume-del" && confirm("Remove your résumé from this app?")) {
+    await api("/api/resume", { method: "DELETE" }); $("#resume-out").innerHTML = resumeView({ uploaded: false });
+    state.dirty = true; loadInbox();
+  }
+});
+async function loadFit(id) {
+  const box = $("#fit-box"); if (!box) return;
+  const r = await api(`/api/listing/${id}/fit`);
+  if (+location.hash.match(/job\/(\d+)/)?.[1] !== id) return;          // the user moved on
+  if (!r.resume) { box.innerHTML = `<div class="panel"><h2>Fit with your résumé</h2><p class="fine">Add your résumé (top bar) to see which skills this posting asks for and which you cover.</p></div>`; return; }
+  const f = r.fit, list = (xs, cls) => xs.map(s => `<span class="chip ${cls}">${esc(s)}</span>`).join("");
+  const icon = { pass: "✓", warn: "!", fail: "✕", info: "i" };
+  box.innerHTML = `<div class="panel"><h2>Fit with your résumé${f.score === null ? "" : ` <span class="fit-score">${f.score}/100</span>`}</h2>
+      ${f.score === null ? `<p class="fine">${esc(f.note)}</p>` : `
+      ${f.required.covered.length + f.required.missing.length ? `<p class="fit-row"><b>Required</b> ${list(f.required.covered, "static")}${list(f.required.missing, "missing")}</p>` : ""}
+      ${f.preferred.covered.length + f.preferred.missing.length ? `<p class="fit-row"><b>Preferred</b> ${list(f.preferred.covered, "static")}${list(f.preferred.missing, "missing")}</p>` : ""}
+      <p class="fine">${esc(f.note)}</p>`}</div>
+    <div class="panel"><h2>ATS check</h2><ul class="checks">${r.ats.checks.map(c => `<li><span class="ic ${c.result === "warn" ? "unknown" : c.result === "info" ? "unknown" : c.result}">${icon[c.result]}</span>
+      <div><b>${esc(c.check)}</b>: ${esc(c.detail)}${c.check === "Keyword gap" && c.items.missing.length ? `<span class="ev">Missing: ${c.items.missing.map(esc).join(", ")}</span>` : ""}</div></li>`).join("")}</ul>
+      <p class="fine">${esc(r.ats.disclaimer)}</p></div>`;
+}
 
 // ---------- mode + sources
 const ATS_NAME = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" };

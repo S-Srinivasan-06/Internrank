@@ -201,7 +201,29 @@ def extract(title: str, text: str, today: date) -> dict:
     blob = f"{title}. {text}"
     return {"pay": parse_pay(blob), "location": parse_location(blob), "start": parse_start(blob),
             "visa": parse_visa(blob), "opening": parse_opening(blob, today),
-            "role_type": role_type(title, text), "campus": campus_flags(blob)}
+            "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob)}
+
+
+BATCH_PATTERNS = [
+    re.compile(r"\b(20\d\d)\s*(?:/|,|&|and|or|to|[–—-])\s*(20\d\d)\s*(?:batch(?:es)?|graduates|grads|pass[- ]?outs?|passing out)\b", re.I),
+    re.compile(r"\b(20\d\d)\s*(?:batch(?:es)?|graduates|grads|pass[- ]?outs?|passing out)\b", re.I),
+    re.compile(r"\b(?:batch|class)\s+of\s+(20\d\d)(?:\s*(?:/|,|&|and|or|[–—-])\s*(20\d\d))?", re.I),
+    re.compile(r"\bgraduat(?:ing|ion|e)\s+(?:in|by|between|year:?)?\s*(?:[A-Z][a-z]+\s+)?(20\d\d)"
+               r"(?:\s*(?:/|,|&|and|or|to|[–—-])\s*(?:[A-Z][a-z]+\s+)?(20\d\d))?", re.I),
+]
+
+
+def batch_years(text: str) -> dict:
+    """Graduation years a posting is open to ("2026/2027 batch only", "graduating in 2027"). Empty if not stated."""
+    years, evidence = set(), None
+    for rx in BATCH_PATTERNS:
+        for m in rx.finditer(text or ""):
+            ys = [int(g) for g in m.groups() if g]
+            if len(ys) == 2 and 2 <= ys[1] - ys[0] <= 5 and re.search(r"[–—-]|\bto\b|between", m.group(0)):
+                ys = list(range(ys[0], ys[1] + 1))        # "2025-2028 graduates" means every year in between
+            years |= set(ys)
+            evidence = evidence or m.group(0)
+    return {"years": sorted(years), "evidence": evidence}
 
 
 def _clip(t: str, start: int, end: int) -> str:

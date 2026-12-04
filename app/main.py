@@ -13,10 +13,10 @@ from pydantic import BaseModel, Field
 
 import json
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 
-from . import config, engine, expand, ingest, rules, scheduler, tracker
+from . import config, engine, expand, ingest, resume, rules, scheduler, tracker
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS
 from .store import Store
@@ -172,6 +172,72 @@ def list_listings(source: Literal["any", "agent"] = "any", status: Literal["matc
     return {"items": out, "total": total, "limit": limit, "offset": offset}
 
 
+# --- résumé (stored on this computer only)
+MAX_RESUME_BYTES = 5_000_000
+
+
+def _resume_summary(r: dict | None) -> dict:
+    if not r:
+        return {"uploaded": False}
+    return {"uploaded": True, "filename": r["filename"], "extractor": r["extractor"], "uploaded_at": r.get("uploaded_at"),
+            "split_words_fixed": r["split_words_fixed"], "sections": [k for k, v in r["sections"].items() if v],
+            "contact": r["contact"], "education": r["education"], "skills": r["skills"], "all_skills": r["all_skills"],
+            "suggested_keywords": r["suggested_keywords"]}
+
+
+@app.get("/api/resume")
+def get_resume():
+    return _resume_summary(store.get_setting("resume"))
+
+
+@app.post("/api/resume")
+async def upload_resume(request: Request):
+    """Body: the raw PDF or DOCX bytes. Header X-Filename: its name. Parsed here; nothing leaves this computer."""
+    name = Path(request.headers.get("x-filename", "resume.pdf")).name[:120]
+    if not name.lower().endswith((".pdf", ".docx")):
+        raise HTTPException(422, "Upload a .pdf or .docx file.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_RESUME_BYTES:
+            raise HTTPException(413, "The file is larger than 5 MB.")
+    try:
+        parsed = await run_in_threadpool(resume.parse, bytes(data), name)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    config.RESUME_DIR.mkdir(parents=True, exist_ok=True)
+    for old in config.RESUME_DIR.glob("*"):
+        if old.is_file():
+            old.unlink()
+    (config.RESUME_DIR / name).write_bytes(data)
+    store.set_setting("resume", parsed | {"uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    n = await run_in_threadpool(engine.reevaluate_all, store)   # the Eligible batch check depends on the résumé
+    return _resume_summary(store.get_setting("resume")) | {"listings_rechecked": n}
+
+
+@app.delete("/api/resume")
+def delete_resume():
+    store.set_setting("resume", None)
+    if config.RESUME_DIR.exists():
+        for f in config.RESUME_DIR.glob("*"):
+            if f.is_file():
+                f.unlink()
+    return {"uploaded": False, "listings_rechecked": engine.reevaluate_all(store)}
+
+
+@app.get("/api/listing/{lid}/fit")
+def listing_fit(lid: int):
+    """Skills fit and ATS check for one listing against your résumé. Never changes the rule status."""
+    it = store.listing(lid)
+    if not it:
+        raise HTTPException(404, "Not found")
+    r = store.get_setting("resume")
+    if not r:
+        return {"resume": False}
+    posting = f"{it['title']}\n{it['text']}"
+    return {"resume": True, "fit": resume.fit(r, posting), "ats": resume.ats_check(r, posting)}
+
+
 # --- application tracker
 def _db_date(v):
     return v.isoformat() if isinstance(v, date) else v
@@ -304,7 +370,7 @@ def set_override(lid: int, body: OverrideIn):
                        note=body.note or json.dumps(body.value))
     store.set_override(it["canonical_url"], body.rule, body.value)
     ov = store.overrides(it["canonical_url"])
-    ev = rules.evaluate(it["facts"], ov)
+    ev = rules.evaluate(it["facts"], ov, engine.rule_profile(store))
     eff = rules.apply_overrides(it["facts"], ov)
     store.update_eval(lid, ev, eff["pay"].get("monthly_inr"), engine.location_summary(eff))
     return listing(lid)

@@ -244,3 +244,14 @@ the ETH letter, and any ECG work (none found, so none claimed).
   harmless; Greenhouse `application_deadline` is null on all 758; Ashby intervals are `1 YEAR` / `1 HOUR` (mapped).
   **Bug fixed:** Ashby sends `isRemote: true` on all 616 Hybrid jobs, so they were classed as remote; `workplaceType` now
   wins (test added).
+- 2026-12-04 Claude Code: B3 built. `app/resume.py`: pypdf + pdfminer, split-word join (cross-extractor vocab, or words
+  spelled whole in the email/links), cleaner text kept (fewest splits, then fewest orphaned date lines); sections, education,
+  normalised skills, suggested keywords; fit (required/preferred coverage, never changes status); ATS check (not a vendor
+  score). `POST/GET/DELETE /api/resume` (file in gitignored `data/resume/`), `GET /api/listing/{id}/fit`; Résumé sheet, Fit
+  and ATS panels in the UI (browser-checked with a synthetic résumé). Eligible batch rule added only when a posting names
+  years. 18 tests, 89 total pass; keyword eval unchanged (21/32 vs 31/32, 0 violations).
+  Eval: section F1 1.00, skills recall 1.00, education 1.00 on 3 real (older, local Downloads copies) + 2 synthetic
+  résumés. **Caveats:** labels self-written before the parser; the skills vocabulary was written after reading the real
+  résumés, so recall there is optimistic; n is tiny. Fit Spearman NOT measured: 20 pairs (10 Palantir, 10 Stripe live
+  postings × r1) wait for the owner's ratings in `eval/resume/private/fit_ratings.csv`. Drive résumés were not
+  downloaded (no local Drive sync; base64 through the connector is too large). `Resume_Original.pdf` is not used yet.

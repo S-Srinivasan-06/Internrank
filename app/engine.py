@@ -55,12 +55,36 @@ def location_summary(f: dict) -> str:
     return f"{mode} · {NAMES.get(loc['country'], loc['country']) if loc['country'] else 'country not stated'}"
 
 
+def rule_profile(store) -> dict | None:
+    """The part of your résumé the hard rules use (graduation year), or None if no résumé was uploaded."""
+    r = store.get_setting("resume")
+    return {"grad_year": r["education"]["grad_year"]} if r and r.get("education", {}).get("grad_year") else None
+
+
+def reevaluate_all(store) -> int:
+    """Re-run the rules on every stored listing (after a résumé upload changes the Eligible batch check)."""
+    profile = rule_profile(store)
+    n = 0
+    for lid in store.listing_ids():
+        it = store.listing(lid)
+        f = it["facts"]
+        if "batch" not in f:                       # stored before batch extraction existed
+            f = f | {"batch": facts.batch_years(f"{it['title']}. {it['text']}")}
+        ov = store.overrides(it["canonical_url"])
+        eff = rules.apply_overrides(f, ov)
+        store.update_eval(lid, rules.evaluate(f, ov, profile), eff["pay"].get("monthly_inr"), location_summary(eff),
+                          facts=f)
+        n += 1
+    return n
+
+
 def process(leads: list[dict], store, demo: bool, today: date | None = None) -> list[int]:
     today = today or today_ist()
+    profile = rule_profile(store)
     ids = []
     for l in dedupe(leads):
         f = facts.apply_structured(facts.extract(l["title"], l["text"], today), l.get("structured"), today)
-        ev = rules.evaluate(f, store.overrides(l["canonical_url"]))
+        ev = rules.evaluate(f, store.overrides(l["canonical_url"]), profile)
         ids.append(store.upsert_listing({
             "canonical_url": l["canonical_url"], "url": l["url"], "title": l["title"], "company": l["company"],
             "source": l.get("source", ""), "source_host": l["source_host"], "source_type": l["source_type"],

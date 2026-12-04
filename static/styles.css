@@ -292,3 +292,13 @@ code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--lav-100);p
 .glance .mark-applied{margin-top:10px}
 .mark-applied.done{background:var(--lav-100);border-color:var(--lav-500)}
 @media (max-width:760px){.app-row{grid-template-columns:1fr 1fr}.app-main{grid-column:1/-1}.a-del{justify-self:end}}
+/* résumé sheet + fit panel */
+.resume-dl{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;margin:0 0 12px}
+.resume-dl dt{color:var(--char-3)}
+.resume-dl dd{margin:0}
+#resume-out h3{font-size:13px;margin:14px 0 8px}
+.kw-suggest{cursor:pointer;padding-right:12px;font:inherit;font-size:13px}
+.chip.missing{background:var(--white);border:1px dashed var(--red);color:var(--red);padding-right:12px}
+.fit-score{float:right;font-size:13px;letter-spacing:0;text-transform:none;color:var(--char);font-weight:700}
+.fit-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;font-size:13px}
+.fit-row b{min-width:72px}

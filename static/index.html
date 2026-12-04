@@ -26,6 +26,7 @@
     </a>
     <div class="top-actions">
       <span id="mode-pill" class="mode" title="Nothing leaves this computer except calls to the search sources"></span>
+      <button id="open-resume" class="btn btn-sm" type="button">Résumé</button>
       <button id="open-sources" class="btn btn-sm" type="button">Sources</button>
       <label class="switch" title="Use labelled demo listings instead of live sources"><input type="checkbox" id="demo-toggle"><span class="track"></span><span>Demo</span></label>
     </div>
@@ -137,6 +138,18 @@
     </form>
     <p id="brave-state" class="fine"></p>
   </section>
+</dialog>
+
+<dialog id="resume-sheet" class="sheet">
+  <form method="dialog" class="sheet-head"><h2>Résumé</h2><button class="icon-btn" aria-label="Close">✕</button></form>
+  <section class="sheet-sec">
+    <p class="fine">Read on this computer and saved in <code>data/resume/</code>. It adds a skills fit and an ATS check to each listing, and an <b>Eligible batch</b> rule when a posting names graduation years.</p>
+    <form id="resume-form" class="board-add">
+      <input id="resume-file" type="file" accept=".pdf,.docx" aria-label="Résumé file (PDF or DOCX)" required>
+      <button class="btn btn-sm btn-primary">Read it</button>
+    </form>
+  </section>
+  <section id="resume-out" class="sheet-sec"></section>
 </dialog>
 
 <footer class="wrap foot">Runs on this computer. Results are leads: confirm on the original posting.</footer>

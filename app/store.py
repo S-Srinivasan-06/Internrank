@@ -122,11 +122,17 @@ class Store:
         with self.lock:
             return [dict(r) for r in self.db.execute("SELECT * FROM flags ORDER BY id DESC")]
 
-    def update_eval(self, lid: int, ev: dict, pay_monthly_inr, location_summary: str):
+    def update_eval(self, lid: int, ev: dict, pay_monthly_inr, location_summary: str, facts: dict | None = None):
         with self.lock:
             self.db.execute("UPDATE listings SET eval=?, status=?, pay_monthly_inr=?, location_summary=? WHERE id=?",
                             (json.dumps(ev), ev["status"], pay_monthly_inr, location_summary, lid))
+            if facts is not None:
+                self.db.execute("UPDATE listings SET facts=? WHERE id=?", (json.dumps(facts), lid))
             self.db.commit()
+
+    def listing_ids(self) -> list[int]:
+        with self.lock:
+            return [r[0] for r in self.db.execute("SELECT id FROM listings ORDER BY id")]
 
     # --- listings
     def upsert_listing(self, d: dict) -> int:

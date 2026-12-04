@@ -15,7 +15,7 @@ def _c(rule, result, detail, evidence=None):
 # Answers you give in the detail view. Fact-level answers (stipend amount, work mode, country)
 # feed the rules; result-level answers settle one check. Both are labelled "Set by you".
 FACT_RULES = {"Stipend", "Work mode", "Location"}
-RESULT_RULES = {"Paid", "Off-campus", "Work from India", "Summer 2027", "Visa / work permit", "Open"}
+RESULT_RULES = {"Paid", "Off-campus", "Work from India", "Summer 2027", "Visa / work permit", "Open", "Eligible batch"}
 
 
 def apply_overrides(f: dict, ov: dict) -> dict:
@@ -32,7 +32,8 @@ def apply_overrides(f: dict, ov: dict) -> dict:
     return f
 
 
-def evaluate(f: dict, overrides: dict | None = None) -> dict:
+def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None) -> dict:
+    """profile: {"grad_year": 2028} from your résumé, if uploaded. It only adds the Eligible batch check."""
     ov = overrides or {}
     f = apply_overrides(f, ov)
     checks = []
@@ -89,6 +90,15 @@ def evaluate(f: dict, overrides: dict | None = None) -> dict:
     detail = (f"Deadline {_fmt(opening['deadline'])}." if o else
               "Closed or past its deadline." if o is False else "Deadline or opening status not stated.")
     checks.append(_c("Open", {True: "pass", False: "fail", None: "unknown"}[o], detail, opening["evidence"]))
+
+    # 5. Eligible batch: only when the posting names graduation years AND your résumé gives yours. When the posting
+    #    says nothing, no check is added, so a listing never drops to "needs verification" just for this.
+    batch, grad = f.get("batch") or {}, (profile or {}).get("grad_year")
+    if grad and batch.get("years"):
+        ok = grad in batch["years"]
+        yrs = ", ".join(map(str, batch["years"]))
+        checks.append(_c("Eligible batch", "pass" if ok else "fail",
+                         f"Open to {yrs} graduates; your résumé says {grad}.", batch.get("evidence")))
 
     for c in checks:
         o = ov.get(c["rule"])

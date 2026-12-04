@@ -1,0 +1,5 @@
+# Never convert line endings in binary files (a PDF's byte offsets would break)
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.woff2 binary

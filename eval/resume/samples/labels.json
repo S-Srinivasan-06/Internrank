@@ -1,0 +1,59 @@
+{
+  "_note": "Synthetic, fictional people. Labels written with the samples.",
+  "sample_split.pdf": {
+    "sections": [
+      "contact",
+      "education",
+      "experience",
+      "projects",
+      "skills",
+      "certifications"
+    ],
+    "education": {
+      "degree": "B.Tech",
+      "institution": "Example Institute of Technology",
+      "grad_year": 2029
+    },
+    "contact": {
+      "email": true,
+      "phone": true
+    },
+    "skills": [
+      "Python",
+      "C++",
+      "SQL",
+      "PyTorch",
+      "scikit-learn",
+      "pandas",
+      "NumPy",
+      "Git",
+      "Docker"
+    ]
+  },
+  "sample_docx.docx": {
+    "sections": [
+      "contact",
+      "education",
+      "experience",
+      "skills",
+      "achievements"
+    ],
+    "education": {
+      "degree": "Bachelor's",
+      "institution": "Sample University",
+      "grad_year": 2027
+    },
+    "contact": {
+      "email": true,
+      "phone": true
+    },
+    "skills": [
+      "Go",
+      "Node.js",
+      "TypeScript",
+      "Kubernetes",
+      "React",
+      "PostgreSQL"
+    ]
+  }
+}

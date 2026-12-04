@@ -19,6 +19,8 @@ DEMO_MODE = os.getenv("DEMO_MODE", "0") == "1"
 # Shared secret agents send as X-Ingest-Token to POST /api/ingest. Empty = ingest is switched off (503).
 INGEST_TOKEN = os.getenv("INGEST_TOKEN", "").strip()
 ENV_PATH = Path(os.getenv("ENV_PATH", Path(__file__).resolve().parent.parent / ".env"))
+# Your uploaded résumé (file + parsed profile) is kept here, gitignored, never sent anywhere.
+RESUME_DIR = Path(__file__).resolve().parent.parent / "data" / "resume"
 # Application tracker export (.xlsx, gitignored). A relative path is relative to the repo folder.
 TRACKER_PATH = Path(os.getenv("TRACKER_PATH", "data/applications.xlsx").strip() or "data/applications.xlsx")
 if not TRACKER_PATH.is_absolute():
