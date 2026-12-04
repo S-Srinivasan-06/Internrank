@@ -124,8 +124,8 @@ def from_ashby(data: dict, company: str) -> list[dict]:
                        [f"Employment type: {j.get('employmentType')}." if j.get("employmentType") else "",
                         f"Compensation: {comp}." if comp else ""])
         from .facts import country_code
-        mode = "remote" if j.get("isRemote") or (j.get("workplaceType") or "").lower() == "remote" else \
-            MODE.get((j.get("workplaceType") or "").lower())
+        # workplaceType wins: live boards send isRemote=true on Hybrid jobs too (616 of 616 on OpenAI's, 4 Dec 2026)
+        mode = MODE.get((j.get("workplaceType") or "").lower()) or ("remote" if j.get("isRemote") else None)
         addr = ((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry")
         st = {"mode": mode, "country": country_code(addr), "location_field": "Ashby field location: " + ", ".join(l for l in locs if l)}
         if mode == "remote":

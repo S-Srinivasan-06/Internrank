@@ -146,6 +146,18 @@ def test_ashby_compensation_and_greenhouse_deadline():
     assert f["opening"]["open"] is False and "application_deadline" in f["opening"]["evidence"]
 
 
+def test_ashby_workplace_type_beats_is_remote():
+    """Shape seen on a live Ashby board (4 Dec 2026): Hybrid jobs also carry isRemote=true."""
+    from app.sources import from_ashby
+    job = {"title": "ML Intern", "location": "San Francisco", "isListed": True, "jobUrl": "https://jobs.ashbyhq.com/y/2",
+           "descriptionPlain": "x", "address": {"postalAddress": {"addressCountry": "United States"}}}
+    modes = [from_ashby({"jobs": [job | extra]}, "Y")[0]["structured"]["mode"] for extra in (
+        {"workplaceType": "Hybrid", "isRemote": True}, {"workplaceType": "Remote", "isRemote": True},
+        {"workplaceType": "OnSite", "isRemote": False}, {"workplaceType": None, "isRemote": True},
+        {"workplaceType": None, "isRemote": None})]
+    assert modes == ["hybrid", "remote", "onsite", "remote", None]
+
+
 # ---------- your answers
 @pytest.fixture
 def api(monkeypatch):

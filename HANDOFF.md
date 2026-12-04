@@ -235,3 +235,12 @@ the ETH letter, and any ECG work (none found, so none claimed).
   (temp file + swap; a file open in Excel is reported, the change is kept). 8 tests, 68 total pass; UI checked in the
   browser on a temp DB. Summary formulas checked as text only: no Excel/LibreOffice on this machine to calculate them.
   Google Sheet mirror not done (needs the owner's OK). Next: B3 (résumé parser).
+- 2026-12-04 Claude Code: tracker fixes: Summary "Ghosted?" COUNTIF counted the header (now `$L$2:…` and `~?`); any
+  export error returns `ok:false` and keeps the change; exports serialised; concurrent "Mark applied" returns the row.
+- 2026-12-04 Claude Code: first REAL live run (`python -m app.cli "AI agent intern"`, temp DB): Lever/palantir 303 jobs,
+  Greenhouse/stripe 758, Ashby/openai 886, all HTTP 200; 23 candidates → 0 match, 22 needs verification, 1 rejected
+  (Palantir "American Tech Fellowship": the posting says "is unpaid", correct). Field shapes seen: Lever has no
+  `salaryRange` on any posting (adapter OK); Greenhouse `content` is HTML escaped once (`&lt;`), and the double unescape is
+  harmless; Greenhouse `application_deadline` is null on all 758; Ashby intervals are `1 YEAR` / `1 HOUR` (mapped).
+  **Bug fixed:** Ashby sends `isRemote: true` on all 616 Hybrid jobs, so they were classed as remote; `workplaceType` now
+  wins (test added).
