@@ -228,3 +228,10 @@ the ETH letter, and any ECG work (none found, so none claimed).
   idempotency (agent copies never overwrite stored listings), runs recorded with `agent`/`ext_run_id` (migration for old
   DBs). 18 tests, 60 total pass; live check against a temp DB on a running server. `docs/AGENT_INGEST.md` has the dots
   prompt. Not tested: dots itself reaching the app. Next: B2 (tracker).
+- 2026-12-04 Claude Code: ingest follow-ups: `checked_at` stored on runs; every ingest response has the same keys.
+- 2026-12-04 Claude Code: B2 done. `GET /api/listings` + Inbox tab (ingested postings were stored but had no view);
+  `applications` table + CRUD API, Applied tab (inline status/next step/date, optimistic), "Mark applied" on listings,
+  Ghosted? (Applied > 21 days without update) computed on read. `.xlsx` export to `TRACKER_PATH` after every change
+  (temp file + swap; a file open in Excel is reported, the change is kept). 8 tests, 68 total pass; UI checked in the
+  browser on a temp DB. Summary formulas checked as text only: no Excel/LibreOffice on this machine to calculate them.
+  Google Sheet mirror not done (needs the owner's OK). Next: B3 (résumé parser).

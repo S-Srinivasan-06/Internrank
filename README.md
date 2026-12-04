@@ -44,6 +44,13 @@ Ranges use the lower bound. Foreign pay uses fixed approximate rates in `app/con
 
 Save a search, then use **Run now** or the daily schedule (default **14:00 IST**). Both use the same runner. A listing is flagged new only the first time a saved search sees it. **Schedules run only while this app is running**; if it was closed at 14:00, the search runs the next time you start it that day.
 
+## Application tracker
+
+- **Mark applied** on any listing adds it to the **Applied** tab, prefilled with the company, role and link. You can also add one by hand. Status (`Saved → Applied → OA/Assessment → Interview → Offer | Rejected | Ghosted | Withdrawn`), next step and next date are edited inline.
+- An application still at *Applied* after more than 21 days with no update is flagged **Ghosted?** in the app and in the sheet.
+- **Spreadsheet:** after every change the tracker is written to `TRACKER_PATH` (default `data/applications.xlsx`, gitignored). It has a frozen header, filters, a status dropdown, date formats, a colour per status, and a **Summary** sheet with formulas (counts by status, response rate = OA/Interview/Offer/Rejected ÷ everything except Saved). SQLite stays the source of truth, so edit in the app; the file is rewritten. If the file is open in Excel, the change is still saved and the app says the export was skipped.
+- The **Inbox** tab lists stored postings without running a search, including everything agents sent.
+
 ## Agents
 
 - **Ingest:** an agent posts openings to `POST /api/ingest` (header `X-Ingest-Token`, schema at `GET /api/ingest/schema`). They go through the same dedupe, facts and rules as a search. Errors name the posting, the field and the fix. See [docs/AGENT_INGEST.md](docs/AGENT_INGEST.md).
@@ -53,7 +60,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 60 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz
+pytest -q                 # 68 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini, agent ingest, bridge queue, healthz, tracker + xlsx export
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
 
@@ -62,7 +69,7 @@ Result on the demo fixtures (local synonym map, no LLM): **31/32** relevant resu
 ## Layout
 
 ```
-app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest)
+app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility) · ingest.py (agent ingest) · tracker.py (applications, xlsx)
       expand.py · sources.py (Greenhouse, Lever, Ashby) · providers.py (Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
 tools/   bridge.py (Claude Code ↔ Codex task queue, see .bridge/)
 static/  index.html · app.js · styles.css

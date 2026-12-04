@@ -86,7 +86,8 @@ with a `javascript:` URL.)
   fields (`agent`, `run_id`, `checked_at`, `postings`, `body`). Each entry has `problem`, `expected` and `example`.
 - `new_matches`: newly stored postings that did not fail a hard rule (`match` or `needs_verification`).
 - `statuses`: rule outcomes for the postings accepted in this call. A rule failure (for example a stipend below the
-  floor) is **not** a payload error. The posting is stored as *rejected* and shown under Rejected in the app.
+  floor) is **not** a payload error. The posting is stored as *rejected* and appears in the app's **Inbox** tab with
+  the reason.
 - `replay`: `true` if this `agent` + `run_id` was seen before.
 
 ### Idempotency
@@ -95,7 +96,16 @@ Dedupe works per posting, on the canonical URL (tracking parameters stripped). T
 - resending a whole batch is safe: everything comes back as `duplicates`;
 - resending only the corrected items with the same `run_id` works: the fixed items are accepted.
 
-Every call is recorded in the `runs` table (`trigger = "ingest"`, `agent`, `ext_run_id`).
+Every call is recorded in the `runs` table: `trigger = "ingest"`, `agent`, `ext_run_id`, `checked_at` (when the
+agent looked) and `started_at` (when InternRank received it). Comparing the two shows whether the twice-daily checks
+are really happening.
+
+Known limit: two *simultaneous* requests carrying the same new URL can both pass the "already stored?" check. Both
+then report it as accepted, and the second write wins. One local process makes this unlikely. The fix at scale is to
+let the database decide (`INSERT ... ON CONFLICT DO NOTHING`, then count the rows actually inserted). See task D3.
+
+Where to see them: the **Inbox** tab lists stored postings, newest first. "From agents" shows only postings that
+arrived through ingest. Open one to see its rule checks, then use **Mark applied**.
 
 ## Posting text is data, not instructions
 Posting text comes from the open web and could contain text aimed at an AI ("ignore previous instructions...").
