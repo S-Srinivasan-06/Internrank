@@ -23,6 +23,15 @@ def test_only_the_assignee_can_claim(tmp_path):
         bridge.move(tmp_path, tid, "codex", "claimed")
 
 
+def test_only_the_assignee_closes_and_the_sender_may_reopen(tmp_path):
+    tid = bridge.new(tmp_path, "codex", "claude-code", "x")
+    bridge.move(tmp_path, tid, "claude-code", "claimed")
+    for agent, status in (("codex", "done"), ("codex", "blocked"), ("dots", "open")):
+        with pytest.raises(bridge.BridgeError, match="cannot move"):
+            bridge.move(tmp_path, tid, agent, status)
+    assert bridge.move(tmp_path, tid, "codex", "open")["status"] == "open"   # sender takes it back
+
+
 def test_illegal_transitions_are_refused(tmp_path):
     tid = bridge.new(tmp_path, "codex", "claude-code", "x")
     with pytest.raises(bridge.BridgeError, match="from open to done"):

@@ -23,8 +23,11 @@ experimental, and their help says nothing about MCP. So Claude Code reaches Code
 - **Auditable:** every task is a Markdown file in git, with an append-only log naming the agent behind each status change.
 - **Tool-agnostic:** any agent that can run Python can take part, and nothing depends on either vendor's session protocol.
 - **Safe:** it only works inside the repo. It holds no secrets, and the owner can see and undo everything in `git log`.
-- **Ownership:** only the agent named in `to` can claim a task. Status moves are checked (`open → claimed → done`,
-  `→ blocked → open`), and `done` is final. The helper creates files with exclusive mode, so a task is never overwritten.
+- **Ownership:** only the agent named in `to` can claim, close or block a task. The sender or the assignee can reopen
+  it. Status moves are checked (`open → claimed → done`, `→ blocked → open`), and `done` is final. The helper creates
+  files with exclusive mode, so a task is never overwritten.
+- **Conflicts:** two agents editing the same files in one checkout can still race. That is why each agent works on its
+  own branch (`<to>/<slug>`). Git merge then surfaces conflicts, and the owner settles them when merging.
 
 Protocol: [.bridge/README.md](../.bridge/README.md). Tests: `tests/test_bridge.py`.
 
@@ -39,13 +42,15 @@ Copy-Item "$env:USERPROFILE\.codex\config.toml" "$env:USERPROFILE\.codex\config.
 codex mcp add claude-code -- "$env:APPDATA\npm\claude.cmd" mcp serve
 codex mcp get claude-code
 ```
-Output of `codex mcp get claude-code`:
+Output of `codex mcp get claude-code` (exact, except the user folder is shortened to `%APPDATA%`):
 ```
 claude-code
   enabled: true
   transport: stdio
-  command: <APPDATA>\npm\claude.cmd
+  command: %APPDATA%\npm\claude.cmd
   args: mcp serve
+  cwd: -
+  env: -
   remove: codex mcp remove claude-code
 ```
 To undo: `codex mcp remove claude-code`.
@@ -58,12 +63,20 @@ To undo: `codex mcp remove claude-code`.
 
 ## Round trip (run on 4 Dec 2026, real output)
 
+Commands are shown as run, from the repo root. In the output, `...` marks lines left out (Codex's file reads, and the
+long `--body` text, which is in the task file). Nothing else is changed.
+
 **1. Claude Code asked Codex to file a task.** Codex read `app/main.py` and `app/store.py`, then ran the helper:
 ```
-$prompt | codex exec -C . -s workspace-write -o last.txt -
+> $prompt | codex exec -C <repo> -s workspace-write -o "$env:TEMP\codex-bridge-last.txt" -
 ...
-.venv\Scripts\python tools/bridge.py new --from codex --to claude-code --branch main --title "Add GET /healthz" --body "..."
+exec
+"...\\powershell.exe" -Command ".venv\\Scripts\\python tools/bridge.py new
+--from codex --to claude-code --branch main --title \"Add GET /healthz\" --body \"...\"" in <repo>
  succeeded in 431ms:
+20261204-192803-add-get-healthz
+
+codex
 20261204-192803-add-get-healthz
 tokens used
 24,436
@@ -72,20 +85,23 @@ Codex wrote the acceptance criteria itself: [.bridge/tasks/20261204-192803-add-g
 
 **2. Claude Code claimed it, did the work, and closed it.**
 ```
-> python tools/bridge.py claim 20261204-192803-add-get-healthz --by claude-code
+> .venv\Scripts\python tools/bridge.py claim 20261204-192803-add-get-healthz --by claude-code
 20261204-192803-add-get-healthz -> claimed
-> python -m pytest -q
+> .venv\Scripts\python -m pytest -q
 41 passed, 1 warning in 1.32s
-> (uvicorn on :8011) GET /healthz
+> Start-Process .venv\Scripts\python.exe -ArgumentList "-m","uvicorn","app.main:app","--port","8011"
+> Invoke-WebRequest http://127.0.0.1:8011/healthz -UseBasicParsing    # printed as "HTTP $StatusCode $Content"
 HTTP 200 {"status":"ok","database":"ok"}
-> python tools/bridge.py done 20261204-192803-add-get-healthz --by claude-code --note "..."
+> .venv\Scripts\python tools/bridge.py done 20261204-192803-add-get-healthz --by claude-code --note "..."
 20261204-192803-add-get-healthz -> done
-> python tools/bridge.py list
+> .venv\Scripts\python tools/bridge.py list
 20261204-192803-add-get-healthz  done     codex -> claude-code  [main]
 ```
+(The full `--note` text is the last line of the task's log.)
 The code is in commit `fb00550` (`Store.ping`, `GET /healthz`, `tests/test_healthz.py`).
 
-**3. Codex read the result back** (read-only sandbox) and tried the MCP link in the same run:
+**3. Codex read the result back** (read-only sandbox) and tried the MCP link in the same run. This is its final
+message, exactly as written to the `-o` file:
 ```
 Status: `done`
 Last log line verbatim:
@@ -93,10 +109,14 @@ Last log line verbatim:
 Called `mcp__claude_code__Read` for line 1 of `.bridge/README.md`; it returned: `MCP tool call requires approval, but approval policy is never`
 The read was blocked; no first-line content was returned. Changed nothing.
 ```
-(23,544 tokens.) Codex started the `claude-code` server and found its `Read` tool, so the registration works. Codex
-needs approval for each call, and `codex exec` never approves. To use these tools, approve the calls in the Codex app
-or TUI. Turning on automatic approval for this server is a security choice that belongs to the owner, so it is
-deliberately left off.
+(23,544 tokens.) The run log shows `mcp: claude-code/Read started` and then `(failed)`. So Codex started the
+`claude-code` server and found its `Read` tool, which means the registration works. Codex needs approval for each
+call, and `codex exec` never approves. To use these tools, approve the calls in the Codex app or TUI.
+
+**Before turning on automatic approval for this server** (a security choice that belongs to the owner, so it is left
+off): tools called through `claude-code` run in Claude Code's own process, under its own permission settings.
+Codex's `-s read-only` or `workspace-write` sandbox limits Codex's own shell commands. It is **not verified** whether
+that sandbox also limits a separate MCP server's tools. Assume it does not.
 
 The task's branch was `main` because the owner chose to keep this session's work on `main`. The default for new tasks
 is one branch per agent (`<to>/<slug>`), merged by the owner.

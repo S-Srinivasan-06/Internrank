@@ -114,8 +114,10 @@ def move(root: Path, task_id: str, agent: str, status: str, note: str = "") -> d
     current = meta["status"]
     if status not in TRANSITIONS.get(current, set()):
         raise BridgeError(f"cannot move {task_id} from {current} to {status}")
-    if status == "claimed" and agent != meta["to"]:
-        raise BridgeError(f"{task_id} is assigned to {meta['to']}, not {agent}")
+    # ownership: only the assignee works a task; the sender may also reopen it
+    allowed = {meta["to"], meta["from"]} if status == "open" else {meta["to"]}
+    if agent not in allowed:
+        raise BridgeError(f"{task_id} is assigned to {meta['to']}; {agent} cannot move it to {status}")
     meta["status"] = status
     line = f"- {now()} {agent}: {status}" + (f" ({note})" if note else "")
     body = body.rstrip("\n") + "\n" + line + "\n"
