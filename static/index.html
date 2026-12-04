@@ -4,41 +4,50 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>InternRank</title>
-<link rel="icon" href="data:,">
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="preload" href="/static/fonts/roboto-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+<div class="bg" aria-hidden="true"><div class="bg-pattern"></div></div>
+
 <header class="topbar">
   <div class="wrap topbar-inner">
-    <a class="brand" href="#/"><span class="brand-mark">IR</span><span>InternRank</span></a>
-    <div class="topbar-right">
-      <span class="pill pill-muted" title="Nothing leaves this computer except search and optional keyword calls">Local only</span>
-      <span id="mode-pill" class="pill"></span>
-    </div>
+    <a class="brand" href="#/" aria-label="InternRank home">
+      <svg class="brand-mark" viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+        <rect x="5" y="5" width="30" height="30" rx="8" fill="#c9bcf7"/>
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="#22212a"/>
+        <rect class="bar b1" x="8" y="16" width="4.5" height="8" rx="2.25" fill="#fff" fill-opacity=".55"/>
+        <rect class="bar b2" x="13.75" y="12" width="4.5" height="12" rx="2.25" fill="#fff" fill-opacity=".8"/>
+        <rect class="bar b3" x="19.5" y="7.5" width="4.5" height="16.5" rx="2.25" fill="#c9bcf7"/>
+        <rect x="7" y="25.5" width="18" height="1.5" rx=".75" fill="#fff" fill-opacity=".35"/>
+      </svg>
+      <span class="brand-name">InternRank</span>
+    </a>
+    <span id="mode-pill" class="mode" title="Nothing leaves this computer except search calls"></span>
   </div>
 </header>
-
-<div id="demo-banner" class="banner" hidden>
-  <div class="wrap"><strong>Demo mode.</strong> Results come from labelled fixture listings, not live search. Add <code>BRAVE_API_KEY</code> to <code>.env</code> for live results.</div>
-</div>
 
 <main class="wrap">
   <section id="view-search">
     <div class="hero">
-      <p class="eyebrow">Local internship search · rules before ranking</p>
       <h1>Paid internships you can <mark>actually take</mark></h1>
-      <p class="sub">Search with keywords or plain English. Hard rules run before ranking, so a great keyword match never hides a deal-breaker.</p>
+      <p class="sub">Hard rules run before ranking, so a strong keyword match never hides a deal-breaker.</p>
       <form id="search-form" class="searchbar" autocomplete="off">
-        <input id="q" type="text" placeholder="e.g. AI agent intern, or “remote computer vision research”" aria-label="Search">
+        <svg class="search-ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
         <button class="btn btn-primary" type="submit">Search</button>
       </form>
-      <div id="kw-box" class="kw-box" hidden>
-        <div class="kw-head"><span class="kw-label">Searching for</span><span id="kw-source" class="kw-source"></span></div>
+      <p id="demo-banner" class="demo-note" hidden>Demo data. Add <code>BRAVE_API_KEY</code> to <code>.env</code> for live results.</p>
+      <div id="kw-box" class="kw" hidden>
         <div id="kw-chips" class="chips"></div>
-        <div class="kw-actions">
-          <input id="kw-add" type="text" placeholder="Add keyword and press Enter">
-          <button id="kw-rerun" class="btn btn-ghost" type="button">Search with these keywords</button>
-          <button id="save-search" class="btn btn-ghost" type="button">Save this search</button>
+        <input id="kw-add" class="chip-input" type="text" placeholder="+ add keyword" aria-label="Add keyword">
+        <div class="kw-foot">
+          <span id="kw-source" class="kw-source"></span>
+          <span class="kw-btns">
+            <button id="kw-rerun" class="link-btn" type="button">Re-run with these</button>
+            <button id="save-search" class="link-btn" type="button">Save search</button>
+          </span>
         </div>
       </div>
     </div>
@@ -46,42 +55,49 @@
     <div class="layout">
       <aside class="sidebar">
         <div class="side-card">
-          <h3>Work mode</h3>
-          <label><input type="radio" name="work_mode" value="any" checked> Any</label>
-          <label><input type="radio" name="work_mode" value="remote"> Remote</label>
-          <label><input type="radio" name="work_mode" value="in_person"> On-site or hybrid</label>
-        </div>
-        <div class="side-card">
-          <h3>Role type</h3>
-          <label><input type="radio" name="role_type" value="any" checked> Any</label>
-          <label><input type="radio" name="role_type" value="engineering"> Engineering</label>
-          <label><input type="radio" name="role_type" value="research"> Research</label>
-        </div>
-        <div class="side-card rules">
-          <h3>Hard rules (always on)</h3>
-          <ul>
-            <li>Paid and off-campus</li>
-            <li>Engineering ≥ <b id="floor-eng"></b>/month guaranteed</li>
-            <li>Research ≥ <b id="floor-res"></b>/month guaranteed</li>
-            <li>Remote: must allow work from India</li>
-            <li>In person: summer 2027, visa support if overseas</li>
-            <li>Still open</li>
-          </ul>
-          <p class="fine" id="fx-note"></p>
-          <label class="toggle"><input type="checkbox" id="show-rejected"> Show rejected listings</label>
+          <div class="field">
+            <span class="field-label">Work mode</span>
+            <div class="seg">
+              <label><input type="radio" name="work_mode" value="any" checked><span>Any</span></label>
+              <label><input type="radio" name="work_mode" value="remote"><span>Remote</span></label>
+              <label><input type="radio" name="work_mode" value="in_person"><span>On-site</span></label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">Role</span>
+            <div class="seg">
+              <label><input type="radio" name="role_type" value="any" checked><span>Any</span></label>
+              <label><input type="radio" name="role_type" value="engineering"><span>Eng</span></label>
+              <label><input type="radio" name="role_type" value="research"><span>Research</span></label>
+            </div>
+          </div>
+          <label class="switch"><input type="checkbox" id="show-rejected"><span class="track"></span><span>Show rejected</span></label>
+          <details class="rules">
+            <summary>Hard rules</summary>
+            <ul>
+              <li>Paid and off-campus</li>
+              <li>Engineering ≥ <b id="floor-eng"></b>/mo</li>
+              <li>Research ≥ <b id="floor-res"></b>/mo</li>
+              <li>Remote must allow India</li>
+              <li>On-site: summer 2027, visa if overseas</li>
+              <li>Still open</li>
+            </ul>
+            <p class="fine" id="fx-note"></p>
+          </details>
         </div>
       </aside>
 
       <section class="results">
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="match" role="tab">Matches <span class="count" id="c-match">0</span></button>
-          <button class="tab" data-tab="needs_verification" role="tab">Needs verification <span class="count" id="c-verify">0</span></button>
-          <button class="tab" data-tab="saved" role="tab">Saved searches <span class="count" id="c-saved">0</span></button>
+          <button class="tab" data-tab="needs_verification" role="tab">To verify <span class="count" id="c-verify">0</span></button>
+          <button class="tab" data-tab="saved" role="tab">Saved <span class="count" id="c-saved">0</span></button>
+          <span class="tab-ink" aria-hidden="true"></span>
         </nav>
-        <div id="tab-help" class="tab-help"></div>
+        <p id="tab-help" class="tab-help"></p>
         <div id="list" class="list"></div>
         <div id="rejected-wrap" hidden>
-          <h3 class="section-h">Rejected <span class="muted">(failed a hard rule, never ranked)</span></h3>
+          <h3 class="section-h">Rejected <span class="muted">failed a hard rule, never ranked</span></h3>
           <div id="rejected" class="list"></div>
         </div>
       </section>
@@ -91,7 +107,7 @@
   <section id="view-detail" hidden></section>
 </main>
 
-<footer class="wrap foot">InternRank runs on this computer. Scheduled searches run only while the app is running. Search results are leads: always confirm on the original posting.</footer>
+<footer class="wrap foot">Runs on this computer. Results are leads: confirm on the original posting.</footer>
 <script src="/static/app.js"></script>
 </body>
 </html>

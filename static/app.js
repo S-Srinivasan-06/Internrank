@@ -33,46 +33,42 @@ function fmtDate(iso) {
   return new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 function payTag(j) {
-  if (j.pay_monthly_inr) return `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/month guaranteed</span>`;
+  if (j.pay_monthly_inr) return `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/mo</span>`;
   const label = { upto_only: "Only an 'up to' figure", paid_amount_unknown: "Paid, amount not stated",
                   unclear_period: "Pay period unclear", unknown: "Pay not stated", unpaid: "Unpaid" }[j.pay_status] || "Pay unclear";
   return `<span class="tag pay-unknown">${label}</span>`;
 }
 function deadlineTag(j) {
-  if (!j.deadline) return `<span class="tag">Deadline not stated</span>`;
+  if (!j.deadline) return `<span class="tag">No deadline listed</span>`;
   const n = daysLeft(j.deadline);
   const cls = n !== null && n <= 3 ? "tag deadline-soon" : "tag";
-  const rel = n < 0 ? "closed" : n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
-  return `<span class="${cls}">Apply by <b>${fmtDate(j.deadline)}</b> (${rel})</span>`;
+  const rel = n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
+  return `<span class="${cls}" title="Apply by ${fmtDate(j.deadline)}">${n < 0 ? "Closed" : "Closes " + rel}</span>`;
 }
-function srcBadge(j) {
-  if (j.is_demo) return `<span class="src src-demo">Demo fixture</span>`;
-  const t = { direct: "Direct", ats: "Employer ATS", university: "University", aggregator: "Repost" }[j.source_type];
-  return `<span class="src ${j.source_type === "aggregator" ? "src-aggregator" : "src-direct"}">${t}</span>`;
-}
+const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const demoBadge = j => j.is_demo ? `<span class="src-demo">Demo</span>` : "";
 function jobCard(j, kind) {
-  const isNew = state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "";
-  let extra = "";
-  if (kind === "match") extra = `<div class="why">Matched: ${j.matched_keywords.map(esc).join(", ")}</div>`;
-  if (kind === "needs_verification") extra = `<div class="verify-line">Check before applying: ${j.reasons.map(r => esc(r.rule)).join(", ")}</div>`;
-  if (kind === "rejected") extra = `<div class="reject-line">Rejected: ${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
+  const isNew = state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "<span></span>";
+  let note = "";
+  if (kind === "match") note = `<div class="note">Matched ${j.matched_keywords.map(esc).join(", ")}</div>`;
+  if (kind === "needs_verification") note = `<div class="note verify">Confirm: ${j.reasons.map(r => esc(r.rule).toLowerCase()).join(", ")}</div>`;
+  if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}">
     ${avatar(j.company)}
     <div>
       <h4>${esc(j.title)}</h4>
-      <div class="co">${esc(j.company)} ${srcBadge(j)}</div>
-      <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}
-        <span class="tag">${j.role_type === "research" ? "Research" : "Engineering"}</span></div>
-      ${extra}
+      <div class="co">${esc(j.company)} <span class="host">· ${esc(j.source_host)}</span>${demoBadge(j)}</div>
+      <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}</div>
+      ${note}
     </div>
-    <div class="job-right">${isNew}<span class="score">${esc(j.source_host)}</span><span class="arrow">→</span></div>
+    <div class="job-side">${isNew}<span class="arrow">${ARROW}</span></div>
   </article>`;
 }
 
 const HELP = {
-  match: "Every hard rule passed, with evidence from the posting text. Ranked by keyword relevance (SQLite FTS5, BM25); direct employer postings rank above reposts.",
-  needs_verification: "Nothing failed, but at least one rule could not be confirmed from the text: pay, India eligibility, visa or opening status. Check the original posting.",
-  saved: "",
+  match: "Passed every hard rule. Ranked by keyword relevance; direct postings above reposts.",
+  needs_verification: "Nothing failed, but something couldn't be confirmed from the posting text.",
+  saved: "Runs daily while the app is open. If it was closed at run time, it catches up on next start.",
 };
 function render() {
   const r = state.results;
@@ -81,7 +77,9 @@ function render() {
   $("#c-saved").textContent = state.saved.length;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
   $("#tab-help").textContent = HELP[state.tab];
+  moveInk();
   const list = $("#list");
+  list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter");
   if (state.tab === "saved") {
     list.innerHTML = savedView();
     $("#rejected-wrap").hidden = true;
@@ -95,10 +93,16 @@ function render() {
   if (showRej) $("#rejected").innerHTML = r.rejected.map(j => jobCard(j, "rejected")).join("");
 }
 
+function moveInk() {
+  const t = $(".tab.active"), ink = $(".tab-ink"); if (!t || !ink) return;
+  ink.style.width = t.offsetWidth + "px"; ink.style.transform = `translateX(${t.offsetLeft}px)`;
+}
+window.addEventListener("resize", moveInk);
+document.fonts && document.fonts.ready.then(moveInk);
 function renderKeywords() {
   $("#kw-box").hidden = !state.keywords.length;
-  $("#kw-source").textContent = { llm: "Expanded with Gemini (1 call)", synonym_map: "Expanded with the local synonym map",
-                                  edited: "Your edited keywords" }[state.source] || "";
+  $("#kw-source").textContent = { llm: "Expanded by Gemini", synonym_map: "Expanded with local synonyms",
+                                  edited: "Edited by you" }[state.source] || "";
   $("#kw-chips").innerHTML = state.keywords.map((k, i) =>
     `<span class="chip">${esc(k)}<button type="button" data-i="${i}" aria-label="Remove ${esc(k)}">×</button></span>`).join("");
 }
@@ -122,8 +126,8 @@ async function showDetail(id) {
   const j = await api(`/api/listing/${id}`);
   const f = j.facts, ev = j.eval;
   const icon = { pass: "✓", unknown: "?", fail: "✕" };
-  const glancePay = f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/month guaranteed`
-    : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()} (minimum not stated)`
+  const glancePay = f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/mo`
+    : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()}`
     : "Not stated";
   const floor = f.role_type === "research" ? state.status.floors.research : state.status.floors.engineering;
   const start = f.start.summer_2027 === true ? "Summer 2027" : f.start.summer_2027 === false ? (f.start.evidence || "Not summer 2027") : "Not stated";
@@ -131,35 +135,34 @@ async function showDetail(id) {
   const srcType = { direct: "Direct employer", ats: "Employer job board", university: "University or lab", aggregator: "Repost / aggregator" }[j.source_type];
   $("#view-search").hidden = true;
   const v = $("#view-detail"); v.hidden = false;
+  const hay = (j.title + " " + j.text).toLowerCase();
   v.innerHTML = `
-    <a class="back" href="#/">← Back to results</a>
+    <a class="back" href="#/"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Back to results</a>
     <div class="detail">
       <div>
         <div class="d-head">${avatar(j.company)}
           <div><span class="status-badge st-${j.status}">${statusLabel}</span>
-            <h1>${esc(j.title)}</h1><div class="co">${esc(j.company)} ${j.is_demo ? '<span class="src src-demo">Demo fixture</span>' : ""}</div>
-            <div class="d-loc">${esc(j.location_summary)}</div></div>
+            <h1>${esc(j.title)}</h1>
+            <div class="co">${esc(j.company)} <span class="host">· ${esc(j.location_summary)}</span>${demoBadge(j)}</div></div>
         </div>
-        <div class="notice">A search result is a lead, not proof that the job is live or that you are eligible. Confirm on the original posting before applying.</div>
-        <div class="panel"><h2>Why it ${j.status === "rejected" ? "was rejected" : "matched"}</h2>
-          ${state.keywords.length ? `<div class="chips" style="margin-bottom:10px">${state.keywords.map(k =>
-            `<span class="chip ${kwHit(k, (j.title + " " + j.text).toLowerCase()) ? "" : "plain"}" title="${kwHit(k, (j.title + " " + j.text).toLowerCase()) ? "Found in posting" : "Not found in posting"}">${esc(k)}</span>`).join("")}</div>` : ""}
+        <div class="panel"><h2>${j.status === "rejected" ? "Why it was rejected" : "Rule checks"}</h2>
           <ul class="checks">${ev.checks.map(c => `<li><span class="ic ${c.result}">${icon[c.result]}</span>
             <div><b>${esc(c.rule)}</b>: ${esc(c.detail)}${c.evidence ? `<span class="ev">“${esc(c.evidence)}”</span>` : ""}</div></li>`).join("")}</ul>
         </div>
-        <div class="panel"><h2>Posting text</h2><div class="posting">${esc(j.text)}</div>
-          <p class="fine">Source: ${esc(j.source || "")} · ${esc(j.source_host)}</p></div>
+        ${state.keywords.length ? `<div class="panel"><h2>Keywords in posting</h2><div class="chips-row">${state.keywords.map(k =>
+          `<span class="chip ${kwHit(k, hay) ? "static" : "plain"}" title="${kwHit(k, hay) ? "Found in posting" : "Not found"}">${esc(k)}</span>`).join("")}</div></div>` : ""}
+        <div class="panel"><h2>Posting</h2><p class="posting">${esc(j.text)}</p></div>
       </div>
       <aside><div class="panel glance"><h2>At a glance</h2><dl>
         <dt>Stipend</dt><dd>${glancePay}</dd>
-        <dt>Floor for this role</dt><dd>${inr(floor)}/month (${f.role_type})</dd>
-        <dt>Location requirements</dt><dd>${esc(j.location_summary)}</dd>
-        <dt>Apply before</dt><dd>${j.deadline ? fmtDate(j.deadline) : "Not stated"}</dd>
+        <dt>Floor</dt><dd>${inr(floor)}/mo</dd>
+        <dt>Deadline</dt><dd>${j.deadline ? fmtDate(j.deadline) : "Not stated"}</dd>
         <dt>Start</dt><dd>${esc(start)}</dd>
-        <dt>Visa / work permit</dt><dd>${f.visa.support === true ? "Supported" : f.visa.support === false ? "Not supported" : "Not stated"}</dd>
-        <dt>Source</dt><dd>${esc(srcType)}<br><span class="muted">${esc(j.source_host)}</span></dd>
-        <dt>First seen</dt><dd>${new Date(j.first_seen).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</dd>
-      </dl><a class="btn btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener">Open original posting ↗</a></div></aside>
+        <dt>Visa</dt><dd>${f.visa.support === true ? "Supported" : f.visa.support === false ? "Not supported" : "Not stated"}</dd>
+        <dt>Source</dt><dd>${esc(srcType)}</dd>
+        <dt>First seen</dt><dd>${new Date(j.first_seen).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</dd>
+      </dl><a class="btn btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener">Open original posting ${ARROW}</a>
+      <p class="lead">A result is a lead. Confirm details on the posting.</p></div></aside>
     </div>`;
   window.scrollTo(0, 0);
 }
@@ -171,27 +174,27 @@ function rel(iso) {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleString("en-IN");
 }
 function savedView() {
-  const note = `<div class="sched-note"><b>Schedules run only while InternRank is running on this computer.</b> If the app is closed at the scheduled time, the search runs the next time you start it that day. A job is only marked new the first time a saved search finds it.</div>`;
-  if (!state.saved.length) return note + `<div class="empty">No saved searches yet. Run a search and press “Save this search”.</div>`;
-  return note + state.saved.map(s => `
+  if (!state.saved.length) return `<div class="empty">No saved searches yet. Run a search, then “Save search”.</div>`;
+  return state.saved.map(s => `
     <div class="saved" data-sid="${s.id}">
-      <div class="saved-top"><div><h4>${esc(s.name)}</h4><div class="q">“${esc(s.query)}”</div></div>
-        <label class="toggle-inline"><input type="checkbox" class="s-enabled" ${s.enabled ? "checked" : ""}> Daily schedule on</label></div>
-      <div class="chips" style="margin-top:8px">${(s.keywords || []).map(k => `<span class="chip plain">${esc(k)}</span>`).join("")}</div>
+      <div class="saved-top"><h4>${esc(s.name)}<span class="q">“${esc(s.query)}”</span></h4>
+        <label class="switch"><input type="checkbox" class="s-enabled" ${s.enabled ? "checked" : ""}><span class="track"></span><span>Daily</span></label></div>
+      <div class="chips-row">${(s.keywords || []).map(k => `<span class="chip plain">${esc(k)}</span>`).join("")}</div>
       <div class="saved-stats">
-        <div class="stat"><div class="k">Last run</div><div class="v">${rel(s.last_run_at)}</div></div>
-        <div class="stat"><div class="k">New matches</div><div class="v">${s.last_new ?? "–"}</div></div>
-        <div class="stat"><div class="k">Matches / verify</div><div class="v">${s.last_matches ?? "–"} / ${s.last_verify ?? "–"}</div></div>
-        <div class="stat ${s.last_status === "error" ? "err" : ""}"><div class="k">Errors</div><div class="v">${s.last_status === "error" ? esc(s.last_error) : "None"}</div></div>
+        <span>Last run <b>${rel(s.last_run_at)}</b></span>
+        <span>New <b>${s.last_new ?? "–"}</b></span>
+        <span>Matches <b>${s.last_matches ?? "–"}</b></span>
+        <span>To verify <b>${s.last_verify ?? "–"}</b></span>
+        <span class="${s.last_status === "error" ? "err" : ""}">Errors <b>${s.last_status === "error" ? esc(s.last_error) : "none"}</b></span>
       </div>
       <div class="saved-actions">
         <button class="btn btn-primary btn-sm s-run">Run now</button>
-        <button class="btn btn-ghost btn-sm s-load">Show results</button>
-        <span class="muted" style="font-size:13px">Daily at</span><input type="time" class="s-time" value="${esc(s.schedule_time)}"><span class="muted" style="font-size:13px">IST</span>
-        <button class="btn btn-ghost btn-sm s-del" style="margin-left:auto">Delete</button>
+        <button class="btn btn-sm s-load">Show results</button>
+        <label class="time">Daily at <input type="time" class="s-time" value="${esc(s.schedule_time)}"> IST</label>
+        <button class="btn btn-quiet btn-sm s-del" style="margin-left:auto">Delete</button>
       </div>
-      ${s.runs && s.runs.length ? `<table class="runs"><tr><th>Run</th><th>Trigger</th><th>Status</th><th>Matches</th><th>Verify</th><th>New</th></tr>
-        ${s.runs.map(r => `<tr><td>${rel(r.started_at)}</td><td>${r.trigger === "schedule" ? "Schedule" : "Run now"}</td><td>${r.status === "ok" ? "OK" : "Error: " + esc(r.error)}</td><td>${r.matches}</td><td>${r.verify}</td><td>${(r.new_ids || []).length}</td></tr>`).join("")}</table>` : ""}
+      ${s.runs && s.runs.length ? `<details><summary>Run history (${s.runs.length})</summary><table class="runs"><tr><th>Run</th><th>Trigger</th><th>Status</th><th>Matches</th><th>Verify</th><th>New</th></tr>
+        ${s.runs.map(r => `<tr><td>${rel(r.started_at)}</td><td>${r.trigger === "schedule" ? "Schedule" : "Run now"}</td><td>${r.status === "ok" ? "OK" : "Error: " + esc(r.error)}</td><td>${r.matches}</td><td>${r.verify}</td><td>${(r.new_ids || []).length}</td></tr>`).join("")}</table></details>` : ""}
     </div>`).join("");
 }
 async function loadSaved() { state.saved = await api("/api/saved"); render(); }
@@ -209,7 +212,7 @@ $("#save-search").addEventListener("click", async () => {
   const name = prompt("Name this saved search:", state.query);
   if (!name) return;
   await api("/api/saved", { method: "POST", body: { name, query: state.query, keywords: state.keywords, filters: filters(), schedule_time: state.status.schedule_time } });
-  await loadSaved(); toast("Saved. It will run daily at " + state.status.schedule_time + " IST while the app is running.");
+  await loadSaved(); toast("Saved · runs daily at " + state.status.schedule_time + " IST");
 });
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; render(); }));
 $("#show-rejected").addEventListener("change", render);
@@ -250,11 +253,11 @@ window.addEventListener("hashchange", route);
 (async function init() {
   state.status = await api("/api/status");
   const s = state.status;
-  $("#mode-pill").textContent = s.demo_mode ? "Demo mode" : "Live: Brave Search";
-  $("#mode-pill").className = "pill " + (s.demo_mode ? "pill-demo" : "");
+  $("#mode-pill").textContent = s.demo_mode ? "Demo data" : "Live · Brave Search";
+  $("#mode-pill").className = "mode " + (s.demo_mode ? "" : "live");
   $("#demo-banner").hidden = !s.demo_mode;
   $("#floor-eng").textContent = inr(s.floors.engineering);
   $("#floor-res").textContent = inr(s.floors.research);
-  $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".");
+  $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
   await loadSaved(); route(); render();
 })();

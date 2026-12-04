@@ -56,4 +56,8 @@ tests/   eval/   docs/screenshots/
 
 ## Design notes
 
-The UI uses three colours (white, lavender, charcoal), with one muted red kept for rejections. It has square corners, 1px charcoal borders and small offset shadows that grow on hover. Transitions take 200 ms and use Tailwind's `ease-in-out` curve. The background is a faint dot-and-diagonal pattern that drifts slowly, and it switches off under `prefers-reduced-motion`. Body text is Roboto. Headings use Comic Sans MS where it is installed and fall back to the bundled Comic Neue. Both fonts are served from `static/fonts/` (SIL OFL), so the app makes no request to Google Fonts.
+- **Colours:** white, lavender and charcoal, with one muted red kept for rejections.
+- **Shapes:** containers (cards, panels) are square, with 1px charcoal borders and a small offset shadow. Every control (buttons, search bar, chips, tags, segmented filters, switch) is a full pill. All rounding uses that one radius, and nested pills keep concentric curves.
+- **Motion:** 180 ms transitions on transform and shadow only. The tab underline slides between tabs. The background dot grid drifts using a composited `transform`, so it doesn't repaint the page. All motion turns off under `prefers-reduced-motion`.
+- **Logo:** `static/logo.svg`, also used as the favicon. Its bars shift when you hover the brand.
+- **Fonts:** Roboto for body text. Headings use Comic Sans MS where it is installed and fall back to the bundled Comic Neue. Both fonts are served from `static/fonts/` (SIL OFL), so the app makes no request to Google Fonts.
