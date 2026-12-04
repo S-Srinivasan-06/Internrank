@@ -268,6 +268,7 @@ async function showDetail(id) {
         ${state.keywords.length ? `<div class="panel"><h2>Keywords in posting</h2><div class="chips-row">${state.keywords.map(k =>
           `<span class="chip ${kwHit(k, hay) ? "static" : "plain"}" title="${kwHit(k, hay) ? "Found in posting" : "Not found"}">${esc(k)}</span>`).join("")}</div></div>` : ""}
         <div id="fit-box"><div class="panel"><h2>Fit with your résumé</h2><p class="fine">Checking…</p></div></div>
+        <div id="company-box"><div class="panel"><h2>About ${esc(j.company)}</h2><div class="skel"></div><div class="skel short"></div></div></div>
         <div class="panel"><h2>Posting</h2><p class="posting">${esc(j.text)}</p></div>
       </div>
       <aside><div class="panel glance"><h2>At a glance</h2><dl>
@@ -285,6 +286,7 @@ async function showDetail(id) {
     </div>`;
   window.scrollTo(0, 0);
   loadFit(id);
+  loadCompany(id, j.company);
 }
 
 // ---------- saved searches
@@ -517,7 +519,66 @@ function applyStatus(s) {
   $("#brave-clear").hidden = !s.brave;
 }
 const saveSettings = async body => applyStatus(await api("/api/settings", { method: "PUT", body }));
-function openSources() { $("#sources").showModal(); }
+function openSources() { $("#sources").showModal(); loadStatus(); }
+async function loadStatus() {
+  const h = await api("/api/sources/health");
+  const src = Object.entries(h.sources);
+  const ms = v => v == null ? "–" : v + " ms";
+  $("#status-out").innerHTML = (src.length ? `<table class="runs"><tr><th>Source</th><th>OK</th><th>Failed</th><th>Unchanged</th><th>p50</th><th>p95</th><th>State</th></tr>
+      ${src.map(([k, s]) => `<tr><td>${esc(k)}</td><td>${s.ok}</td><td>${s.failed}</td><td>${s.not_modified}</td><td>${ms(s.latency_ms_p50)}</td><td>${ms(s.latency_ms_p95)}</td>
+        <td>${s.breaker === "open" ? `<b class="err">paused ${s.retry_after_s}s</b>` : "ok"}${s.last_error ? `<div class="ev">${esc(s.last_error)}</div>` : ""}</td></tr>`).join("")}</table>`
+      : `<p>No source has been called yet. Run a search.</p>`)
+    + `<details><summary>Request latency by route</summary><table class="runs"><tr><th>Route</th><th>Requests</th><th>p50</th><th>p95</th></tr>
+      ${Object.entries(h.routes).map(([k, r]) => `<tr><td>${esc(k)}</td><td>${r.requests}</td><td>${r.p50_ms} ms</td><td>${r.p95_ms} ms</td></tr>`).join("")}</table></details>`
+    + `<p>Background jobs: ${Object.entries(h.jobs).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "none"}.</p>`;
+}
+
+// ---------- company panel (checked in the background, cached for a week)
+async function loadCompany(id, name, refresh = false) {
+  const here = () => +location.hash.match(/job\/(\d+)/)?.[1] === id;
+  let r = await api(`/api/listing/${id}/company${refresh ? "?refresh=true" : ""}`);
+  for (let i = 0; r.status !== "done" && i < 45 && here(); i++) {   // poll the job, at most ~45 s
+    await new Promise(ok => setTimeout(ok, 1000));
+    const jb = await api(`/api/jobs/${r.job_id}`);
+    if (jb.status === "failed") { r = { status: "failed", error: jb.error }; break; }
+    if (jb.status === "done") r = { status: "done", data: jb.result };
+  }
+  if (!here() || !$("#company-box")) return;
+  const q = encodeURIComponent(name);
+  const people = `<p class="people">People: <a href="https://www.linkedin.com/search/results/people/?keywords=${q}" target="_blank" rel="noopener">Search LinkedIn</a>
+    · <a href="https://www.google.com/search?q=${encodeURIComponent('"' + name + '" employees')}" target="_blank" rel="noopener">Search Google</a>
+    <span class="fine">opens in your browser; InternRank doesn't collect profiles.</span></p>`;
+  if (r.status !== "done") { $("#company-box").innerHTML = `<div class="panel"><h2>About ${esc(name)}</h2><p class="fine">Couldn't check the company${r.error ? ": " + esc(r.error) : " in time"}.</p>${people}</div>`; return; }
+  const d = r.data, v = d.verification || {}, roles = d.open_roles || {}, res = d.research || {};
+  const icon = { pass: "✓", fail: "✕", unknown: "?" };
+  const verdictCls = { Verified: "st-match", Mismatch: "st-rejected", Unverified: "st-needs_verification" }[v.verdict] || "";
+  $("#company-box").innerHTML = `<div class="panel"><h2>About ${esc(name)} ${v.verdict ? `<span class="status-badge ${verdictCls}">${esc(v.verdict)}</span>` : ""}</h2>
+      ${v.checks ? `<ul class="checks">${v.checks.map(c => `<li><span class="ic ${c.result}">${icon[c.result] || "?"}</span><div><b>${esc(c.check)}</b>: ${esc(c.detail)}${c.source && /^https?:/.test(c.source) ? ` <a class="src" href="${esc(c.source)}" target="_blank" rel="noopener">source</a>` : ""}</div></li>`).join("")}</ul>` : `<p class="fine">${esc(v.error || "Not checked.")}</p>`}
+      ${roles.total ? `<details class="roles"><summary>${roles.total} open roles on their ${esc(roles.board.ats)} board, ${roles.internships} internships</summary>
+        <ul>${roles.roles.slice(0, 40).map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>${x.internship ? ` <span class="tag">internship</span>` : ""}</li>`).join("")}</ul>
+        ${roles.total > 40 ? `<p class="fine">Showing 40 of ${roles.total}, internships first.</p>` : ""}</details>` : ""}
+      ${res.sentences && res.sentences.length ? `<div class="research"><h3>What sources say</h3>${res.sentences.map(s => `<p>${esc(s.text)} <a class="src" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || "source")}</a></p>`).join("")}<p class="fine">${esc(res.method)}</p></div>`
+        : `<p class="fine">${esc(res.note || res.error || "")}</p>`}
+      ${people}
+      <p class="fine">Checked ${new Date(d.checked_at).toLocaleString("en-IN")} · <button type="button" class="link-btn" id="company-refresh">Check again</button></p></div>`;
+  $("#company-refresh").onclick = () => { $("#company-box").innerHTML = `<div class="panel"><h2>About ${esc(name)}</h2><div class="skel"></div></div>`; loadCompany(id, name, true); };
+}
+
+// ---------- live updates: a cheap poll (usually a 304) instead of reloading
+let changesCursor = null;
+async function pollChanges() {
+  if (document.hidden) return;                       // no polling in a background tab
+  try {
+    const r = await fetch("/api/changes" + (changesCursor ? "?since=" + encodeURIComponent(changesCursor) : ""));
+    if (!r.ok) return;
+    const b = await r.json();
+    if (changesCursor && b.new_listings) { toast(`${b.new_listings} new posting${b.new_listings === 1 ? "" : "s"} in Inbox`); loadInbox(); }
+    if (changesCursor && b.applications_changed) loadApps();
+    changesCursor = b.cursor;
+  } catch { /* offline or restarting: try again next tick */ }
+}
+setInterval(pollChanges, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollChanges(); });
 $("#open-sources").addEventListener("click", openSources);
 $("#demo-toggle").addEventListener("change", async e => {
   await saveSettings({ demo_mode: e.target.checked });
@@ -546,4 +607,5 @@ $("#brave-clear").addEventListener("click", () => saveSettings({ brave_key: "" }
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
   showFilters(await api("/api/filters"));
   await Promise.all([loadSaved(), loadInbox(), loadApps()]); route(); render();
+  pollChanges();
 })();

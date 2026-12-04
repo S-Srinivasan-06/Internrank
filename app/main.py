@@ -15,7 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import config, engine, expand, filters, ingest, net, observe, resume, rules, scheduler, tracker
+from . import company, config, engine, expand, filters, ingest, net, observe, resume, rules, scheduler, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -346,6 +346,32 @@ def delete_resume():
             if f.is_file():
                 f.unlink()
     return {"uploaded": False, "listings_rechecked": engine.reevaluate_all(store)}
+
+
+COMPANY_TTL_DAYS = 7
+
+
+@app.get("/api/listing/{lid}/company")
+def listing_company(lid: int, refresh: bool = False):
+    """Company checks for a listing: cached per company for a week, otherwise run as a background job.
+    Answers {"status": "done", "data": ...} or {"status": "queued", "job_id": ...} to poll at /api/jobs/{id}."""
+    it = store.listing(lid)
+    if not it:
+        raise HTTPException(404, "Not found")
+    key = (company.board_of(it) or {}).get("slug") or company.company_domain(it) or (it["company"] or "").lower()
+    key = f"{key}|{(it['company'] or '').lower()}"
+    cached = store.company(key)
+    if cached and not refresh:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(cached["fetched_at"])
+        if age.days < COMPANY_TTL_DAYS:
+            return {"status": "done", "data": cached}
+
+    def run(listing=it, key=key):
+        data = company.profile(listing)
+        store.set_company(key, listing["company"], data)
+        return store.company(key)
+    job = jobs.submit("company", key, run)
+    return {"status": job.status, "job_id": job.id}
 
 
 @app.get("/api/listing/{lid}/fit")
