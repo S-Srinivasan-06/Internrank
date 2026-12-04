@@ -84,10 +84,11 @@ with a `javascript:` URL.)
   from a job-board API.
 - `rejected_items`: one entry per problem. `index` is the posting's position in `postings`, or `null` for envelope
   fields (`agent`, `run_id`, `checked_at`, `postings`, `body`). Each entry has `problem`, `expected` and `example`.
-- `new_matches`: newly stored postings that did not fail a hard rule (`match` or `needs_verification`).
-- `statuses`: rule outcomes for the postings accepted in this call. A rule failure (for example a stipend below the
-  floor) is **not** a payload error. The posting is stored as *rejected* and appears in the app's **Inbox** tab with
-  the reason.
+- `new_matches`: newly stored postings that pass the owner's filters (`match` or `needs_verification`). Filters are
+  opt-in, so with none turned on this is every new posting.
+- `statuses`: outcomes under the owner's filters for the postings accepted in this call. Failing a filter (for example
+  a stipend below the owner's minimum, when that filter is on) is **not** a payload error. The posting is stored as
+  *rejected* and appears in the app's **Inbox** tab with the reason.
 - `replay`: `true` if this `agent` + `run_id` was seen before.
 
 ### Idempotency
@@ -147,7 +148,7 @@ Where to look: employers' own careers pages, their job boards on Greenhouse, Lev
 or lab pages. You may use aggregators only to discover a role; always send the employer's own posting URL. Do not
 copy from sites whose terms forbid it (LinkedIn included). Never apply to anything.
 
-Don't filter hard yourself: InternRank applies the eligibility rules. Send every plausible match, with the FULL
+Don't filter hard yourself: InternRank applies my filters. Send every plausible match, with the FULL
 posting text as plain text in "text", so the rules can read pay, dates, location and visa details. Skip only clear
 non-matches (full-time roles, other fields).
 

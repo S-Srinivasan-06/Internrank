@@ -33,6 +33,9 @@ def get_provider():
 @asynccontextmanager
 async def lifespan(app):
     jobs.start()
+    if store.get_setting("filters") is None:      # first start since rules became filters: re-check stored listings
+        store.set_setting("filters", filters.DEFAULTS)
+        jobs.submit("recheck", "recheck-all", engine.reevaluate_all, store)
     task = asyncio.create_task(scheduler.loop(store, get_provider))
     yield
     task.cancel()
@@ -453,16 +456,30 @@ def do_expand(body: SearchIn):
 def do_search(body: SearchIn, request: Request):
     if limit := observe.limited("search", request):       # each search fans out to every board
         return limit
-    exp ={"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
+    exp = {"keywords": body.keywords, "source": "edited"} if body.keywords else expand.expand(body.query, body.use_llm)
     try:
         res = engine.search(store, get_provider(), exp["keywords"], body.filters)
     except Exception as e:
         raise HTTPException(502, f"Search provider error: {e}")
     return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": live_config(store)["demo"],
-            "warnings": res.get("warnings", []),
-            "match": [card(i) for i in res["match"]],
-            "needs_verification": [card(i) for i in res["needs_verification"]],
-            "rejected": [card(i) for i in res["rejected"]]}
+            "warnings": res.get("warnings", []), "candidate_ids": res["candidate_ids"], **_ranked(res)}
+
+
+def _ranked(res: dict) -> dict:
+    return {k: [card(i) for i in res[k]] for k in ("match", "needs_verification", "rejected")}
+
+
+class RerankIn(BaseModel):
+    ids: list[int] = Field(max_length=5000)
+    keywords: list[str] = Field(min_length=1, max_length=30)
+
+
+@app.post("/api/rerank")
+def rerank(body: RerankIn):
+    """Re-apply your filters and sort to the last search's results. No source is contacted, so it is not rate
+    limited: changing a filter never costs a search."""
+    ids = [i for i in body.ids if store.listing(i)]
+    return {"candidate_ids": ids, **_ranked(engine.rank(store, ids, body.keywords))}
 
 
 @app.get("/api/listing/{lid}")

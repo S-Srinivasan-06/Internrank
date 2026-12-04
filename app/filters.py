@@ -100,8 +100,9 @@ def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int
     dl = item.get("deadline")
     if p["hide_no_deadline"] and not dl:
         return False
-    if p["deadline_within_days"] and dl and date.fromisoformat(dl) > today + timedelta(days=p["deadline_within_days"]):
-        return False
+    if p["deadline_within_days"] and dl and not (
+            today <= date.fromisoformat(dl) <= today + timedelta(days=p["deadline_within_days"])):
+        return False                                     # "closes within N days" never includes closed postings
     if p["posted_within_days"] and item.get("first_seen"):
         seen = datetime.fromisoformat(item["first_seen"])
         if seen < datetime.now(timezone.utc) - timedelta(days=p["posted_within_days"]):

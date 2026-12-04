@@ -16,4 +16,4 @@ Demo fixtures, full pipeline, local synonym map (no LLM), today = 2026-12-04.
 | text classification small models | 2 | 1 | 2 | f11 | f11 f02 f26 f07 |
 | **Total** | **32** | **21** | **31** | | |
 
-Relevant results in the top 5: literal 21/32, expanded 31/32. Hard-constraint violations in any top 5 (ineligible fixture or rejected status): 0.
+Relevant results in the top 5: literal 21/32, expanded 31/32. Hard-constraint violations in any top 5 (ineligible fixture or rejected status): 0. Measured with the 'My original rules' filter preset on; by default no filter is on.

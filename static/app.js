@@ -426,7 +426,10 @@ async function saveFilters(body) {
   try {
     const r = await api("/api/filters", { method: "PUT", body });
     showFilters(r);
-    if (state.query) await runSearch(state.keywords);
+    if (state.query && state.results.candidate_ids) {     // re-rank what we have: no new search, no rate limit
+      const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords } });
+      state.results = { ...state.results, ...rr }; render(true);
+    }
     loadInbox();
   } catch (e) { toast("Filters not saved: " + e.message); }
 }

@@ -64,7 +64,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 
 **Résumé** in the top bar reads a PDF or DOCX (`app/resume.py`). It runs two PDF text extractors (pypdf, pdfminer), joins words that one of them splits ("SRINIV ASAN"), and keeps the cleaner text. It finds the sections, your degree, institution and graduation year, and your skills with names normalised (pytorch → PyTorch). The file and parsed profile are saved in `data/resume/` and the local database, both gitignored.
 
-- **Eligible batch rule:** when a posting names graduation years ("2026/2027 batch only") and your résumé gives yours, a pass/fail check is added. When the posting says nothing, no check is added, so no listing drops to "needs verification" because of it.
+- **Eligible batch check:** when a posting names graduation years ("2026/2027 batch only") and your résumé gives yours, a pass/fail check is added. It hides listings only when the **My graduation year** filter is on. When the posting says nothing, no check is added, so no listing drops to "needs verification" because of it.
 - **Fit (0–100):** the skills the posting asks for (required vs preferred), which ones you cover, and what's missing. It sits next to the rule status and never changes it.
 - **ATS check:** whether the extractors agree, the standard headings, dates, reading order (e.g. right-aligned dates read out of place), the keyword gap (exact, word variant, other name, missing) and wording (em/en dashes, stock phrases). Plain checks, not any vendor's score.
 - **Search with:** keyword chips suggested from your skills.

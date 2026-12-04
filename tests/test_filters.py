@@ -74,6 +74,7 @@ ITEM = {"id": 1, "title": "Backend Intern", "company": "Acme Robotics", "text": 
     ({"role_type": "research"}, False), ({"country": "india"}, True), ({"country": "outside_india"}, False),
     ({"source_types": ["direct"]}, False), ({"source_types": ["ats", "direct"]}, True),
     ({"deadline_within_days": 10}, False), ({"deadline_within_days": 30}, True),
+    ({"deadline_within_days": 30, "_closed": True}, False),
     ({"companies_include": "beta, acme"}, True), ({"companies_exclude": "robot"}, False),
     ({"title_any": "data, backend"}, True), ({"title_any": "data"}, False),
     ({"exclude_words": "crypto"}, False), ({"exclude_words": "cryptography"}, True),
@@ -81,7 +82,19 @@ ITEM = {"id": 1, "title": "Backend Intern", "company": "Acme Robotics", "text": 
     ({"hide_applied": True}, False),
 ])
 def test_plain_filters(pref, keep):
-    assert filters.passes(ITEM, filters.DEFAULTS | pref, applied={1}, fit=40, today=TODAY) is keep
+    item = ITEM | ({"deadline": "2026-11-30"} if pref.pop("_closed", False) else {})   # closed before TODAY
+    assert filters.passes(item, filters.DEFAULTS | pref, applied={1}, fit=40, today=TODAY) is keep
+
+
+def test_changing_filters_never_hits_the_search_rate_limit(api):
+    client, st = api
+    ids = engine.process(DemoProvider().items, st, True, TODAY)
+    kws = expand.local_expand("machine learning")
+    for i in range(10):                         # more than the search burst of 5
+        assert client.put("/api/filters", json={"paid_only": i % 2 == 0}).status_code == 200
+        r = client.post("/api/rerank", json={"ids": ids, "keywords": kws})
+        assert r.status_code == 200 and set(r.json()) == {"candidate_ids", "match", "needs_verification", "rejected"}
+    assert client.post("/api/rerank", json={"ids": ids, "keywords": []}).status_code == 422
 
 
 def test_hide_no_deadline_and_posted_within():

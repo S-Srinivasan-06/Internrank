@@ -50,7 +50,8 @@ for q, possible, o in rows:
     lines.append(f"| {q} | {possible} | {o['literal'][0]} | {o['expanded'][0]} | {' '.join(o['literal'][1]) or '(none)'} | {' '.join(o['expanded'][1]) or '(none)'} |")
 lines.append(f"| **Total** | **{tot['possible']}** | **{tot['literal']}** | **{tot['expanded']}** | | |")
 summary = (f"Relevant results in the top 5: literal {tot['literal']}/{tot['possible']}, expanded {tot['expanded']}/{tot['possible']}. "
-           f"Hard-constraint violations in any top 5 (ineligible fixture or rejected status): {tot['viol']}.")
+           f"Hard-constraint violations in any top 5 (ineligible fixture or rejected status): {tot['viol']}. "
+           "Measured with the 'My original rules' filter preset on; by default no filter is on.")
 md = "# Literal vs expanded keyword search\n\nDemo fixtures, full pipeline, local synonym map (no LLM), today = 2026-12-04.\n\n" + "\n".join(lines) + "\n\n" + summary + "\n"
 (HERE / "results.md").write_text(md, encoding="utf-8")
 print(md)
