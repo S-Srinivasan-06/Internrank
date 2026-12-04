@@ -70,6 +70,17 @@ def test_split_words_leave_ordinary_pairs_alone():
     ("Expected graduation between 2026 and 2028", [2026, 2027, 2028]),
     ("2025-2028 graduates may apply", [2025, 2026, 2027, 2028]),
     ("Summer 2027 internship, 12 weeks", []),
+    # shapes seen on live boards (4 Dec 2026)
+    ("Must be graduating in December 2027 or Spring 2028", [2027, 2028]),
+    ("expectation of graduating in December 2027 or spring/summer 2028", [2027, 2028]),
+    ("Must be planning on graduating in 2028.", [2028]),
+    ("Must be graduating in 2027 or before.", [2021, 2022, 2023, 2024, 2025, 2026, 2027]),
+    ("Must be graduating by Summer 2026)", [2020, 2021, 2022, 2023, 2024, 2025, 2026]),
+    ("Join our Graduate Program 2027", []),                       # not a graduation year
+    ("New graduate Summer 2027 cohort", []),
+    ("Students graduating in 2027 or later", []),                 # open-ended: no check
+    ("Class of 2027 and beyond", []),
+    ("2027 batch onwards", []),
 ])
 def test_batch_years(text, years):
     assert facts.batch_years(text)["years"] == years

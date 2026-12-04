@@ -16,6 +16,11 @@ from pathlib import Path
 from app.sources import BoardsProvider, DEFAULT_BOARDS, INTERN_RE
 
 PRIVATE = Path(__file__).parent / "private"
+HOWTO = """Rate each pair 1-5 in the column your_rating_skills_fit_1to5: how well YOUR SKILLS AND BACKGROUND match
+what the posting asks for. 1 = almost nothing matches, 3 = about half, 5 = you have nearly everything it asks.
+Ignore location, visa, pay and graduation year: the hard rules handle those, and the fit score does not.
+Open the url to read the posting. Leave a cell empty to skip a pair. Then run: python -m eval.resume.score
+"""
 TECH = re.compile(r"engineer|software|developer|data|machine learning|\bml\b|\bai\b|research|scien|analyst|backend|"
                   r"deploy", re.I)
 
@@ -53,9 +58,10 @@ def main(argv: list[str]) -> int:
     (PRIVATE / "fit_postings.json").write_text(json.dumps(postings, indent=1, ensure_ascii=False), encoding="utf-8")
     with (PRIVATE / "fit_ratings.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["pair_id", "resume_file", "company", "title", "url", "your_rating"])
+        w.writerow(["pair_id", "resume_file", "company", "title", "url", "your_rating_skills_fit_1to5"])
         for pid, r in postings.items():
             w.writerow([pid, resume_file, r["company"], r["title"], r["url"], ""])
+    (PRIVATE / "fit_ratings_HOWTO.txt").write_text(HOWTO, encoding="utf-8")
     print(f"{len(postings)} pairs written to {PRIVATE / 'fit_ratings.csv'} (résumé: {resume_file})")
     return 0
 

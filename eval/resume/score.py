@@ -96,7 +96,8 @@ def score_fit(folder: Path) -> dict | None:
     if not path.exists() or not posts.exists():
         return None
     postings = json.loads(posts.read_text(encoding="utf-8"))
-    rows = [r for r in csv.DictReader(path.open(encoding="utf-8")) if (r.get("your_rating") or "").strip()]
+    col = "your_rating_skills_fit_1to5"
+    rows = [r for r in csv.DictReader(path.open(encoding="utf-8")) if (r.get(col) or "").strip()]
     if not rows:
         return {"pairs": 0}
     profiles: dict[str, dict] = {}
@@ -107,7 +108,7 @@ def score_fit(folder: Path) -> dict | None:
         post = postings[r["pair_id"]]
         s = resume.fit(profiles[f], f"{post['title']}\n{post['text']}")["score"]   # same input as the app
         ours.append(s if s is not None else 0)
-        theirs.append(float(r["your_rating"]))
+        theirs.append(float(r[col]))
     return {"pairs": len(rows), "fit_spearman": spearman(ours, theirs)}
 
 

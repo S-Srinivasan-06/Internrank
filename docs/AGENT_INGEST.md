@@ -121,9 +121,12 @@ check any output quote against the original text.
 The app listens on `127.0.0.1:8000` on the owner's machine. **How dots reaches it is the owner's choice**, and this
 repo does not open ports or tunnels:
 - **dots runs as Codex on the same machine:** it can POST to `http://127.0.0.1:8000/api/ingest` directly.
-- **dots runs in the cloud (a ChatGPT task):** it cannot reach `127.0.0.1`. The owner would need to expose the app
-  (for example with a tunnel). Then the token is the only guard until rate limiting lands (task C2). Treat the token
-  as a password and rotate it if it leaks.
+- **dots runs in the cloud (a ChatGPT task):** it cannot reach `127.0.0.1`. **Never expose the whole app.** Only
+  `/api/ingest` needs the token. Every other endpoint is unauthenticated by design because the app is local-only:
+  your résumé profile, the application tracker, deletes, and `PUT /api/settings` (which writes the Brave key into
+  `.env`). If you publish anything, publish only `POST /api/ingest` and `GET /api/ingest/schema`, through a proxy that
+  allows those two paths, and treat the token as a password (rotate it if it leaks). Ingest has no rate limit yet
+  (task C2).
 
 Which of these dots supports has not been tested here.
 

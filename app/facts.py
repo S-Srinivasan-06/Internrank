@@ -204,13 +204,23 @@ def extract(title: str, text: str, today: date) -> dict:
             "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob)}
 
 
+# a month or season before the year: "December 2027", "Spring 2028", "spring/summer 2028"
+_SEASON = r"(?:spring|summer|fall|autumn|winter)"
+_MONTH = r"(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|" \
+         rf"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?|{_SEASON}(?:/{_SEASON})*)\s+"
 BATCH_PATTERNS = [
     re.compile(r"\b(20\d\d)\s*(?:/|,|&|and|or|to|[–—-])\s*(20\d\d)\s*(?:batch(?:es)?|graduates|grads|pass[- ]?outs?|passing out)\b", re.I),
     re.compile(r"\b(20\d\d)\s*(?:batch(?:es)?|graduates|grads|pass[- ]?outs?|passing out)\b", re.I),
     re.compile(r"\b(?:batch|class)\s+of\s+(20\d\d)(?:\s*(?:/|,|&|and|or|[–—-])\s*(20\d\d))?", re.I),
-    re.compile(r"\bgraduat(?:ing|ion|e)\s+(?:in|by|between|year:?)?\s*(?:[A-Z][a-z]+\s+)?(20\d\d)"
-               r"(?:\s*(?:/|,|&|and|or|to|[–—-])\s*(?:[A-Z][a-z]+\s+)?(20\d\d))?", re.I),
+    # "graduating in May 2027", "graduation between 2026 and 2028": the optional word must be a month, so
+    # "Graduate Program 2027" or "graduate Summer 2027" is not read as a graduation year
+    re.compile(rf"\bgraduat(?:ing|ion)\s+(?:in|by|between|year:?|date:?)?\s*(?:{_MONTH})?(20\d\d)"
+               rf"(?:\s*(?:/|,|&|and|or|to|[–—-])\s*(?:{_MONTH})?(20\d\d))?", re.I),
 ]
+# "2027 or later", "class of 2027 and beyond": an open-ended floor, not a list of years. No check for these.
+OPEN_ENDED = re.compile(r"^\W{0,3}(?:or|and)\s+(?:later|after|beyond|above|onwards?)|^\s*(?:onwards?|\+)", re.I)
+# "graduating in 2027 or before": a ceiling, so every earlier year counts too
+OR_EARLIER = re.compile(r"^\W{0,3}(?:or|and)\s+(?:before|earlier|prior)", re.I)
 
 
 def batch_years(text: str) -> dict:
@@ -218,7 +228,12 @@ def batch_years(text: str) -> dict:
     years, evidence = set(), None
     for rx in BATCH_PATTERNS:
         for m in rx.finditer(text or ""):
+            after = (text or "")[m.end(): m.end() + 20]
+            if OPEN_ENDED.search(after):
+                return {"years": [], "evidence": None, "open_ended": m.group(0)}
             ys = [int(g) for g in m.groups() if g]
+            if OR_EARLIER.search(after) or re.search(r"\bgraduat\w*\s+by\b", m.group(0), re.I):
+                ys = list(range(max(ys) - 6, max(ys) + 1))
             if len(ys) == 2 and 2 <= ys[1] - ys[0] <= 5 and re.search(r"[–—-]|\bto\b|between", m.group(0)):
                 ys = list(range(ys[0], ys[1] + 1))        # "2025-2028 graduates" means every year in between
             years |= set(ys)

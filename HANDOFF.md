@@ -255,3 +255,11 @@ the ETH letter, and any ECG work (none found, so none claimed).
   résumés, so recall there is optimistic; n is tiny. Fit Spearman NOT measured: 20 pairs (10 Palantir, 10 Stripe live
   postings × r1) wait for the owner's ratings in `eval/resume/private/fit_ratings.csv`. Drive résumés were not
   downloaded (no local Drive sync; base64 through the connector is too large). `Resume_Original.pdf` is not used yet.
+- 2026-12-04 Claude Code: batch-rule audit on all 1,979 live postings (3 boards) + 32 fixtures. First pass: 48 hits, 40
+  correct; the 8 errors were all "December 2027 or Spring 2028"-style dates read as one year, which would have wrongly
+  rejected a 2028 graduate (Stripe Data Analyst / PhD Data Scientist interns, Palantir Warp Speed). Fixed (seasons,
+  "or before"/"by" = ceiling, "or later" = no check, "Graduate Program 2027" ignored). After: 54 hits + 1 open-ended,
+  all 55 checked by hand as correct. "Eligible batch" can now be corrected in the UI ("Wrong?"). AGENT_INGEST.md now
+  says never to expose the whole app (only ingest is authenticated). Rating sheet column renamed
+  `your_rating_skills_fit_1to5` with a how-to note. 99 tests pass. **Status: B3 built; fit eval waits on the owner's
+  ratings.** Next: C (after the owner's input).

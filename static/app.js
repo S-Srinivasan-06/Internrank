@@ -192,6 +192,7 @@ const CHOICES = {
   "Summer 2027": [["Starts summer 2027", { result: "pass" }], ["Different dates", { result: "fail" }]],
   "Visa / work permit": [["Supported", { result: "pass" }], ["Not supported", { result: "fail" }]],
   "Open": [["Still open", { result: "pass" }], ["Closed", { result: "fail" }]],
+  "Eligible batch": [["I'm eligible", { result: "pass" }], ["Not eligible", { result: "fail" }]],
 };
 function answerControls(rule) {
   if (rule === "Stipend") return `<form class="ans-amount"><span>₹</span><input type="number" min="0" step="1000" placeholder="guaranteed / month" required>
