@@ -219,3 +219,7 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - 2026-12-04 Claude Code: on the owner's Windows machine (Python 3.14.7) the baseline was 30 passed / 4 failed: fixtures were
   read without `encoding="utf-8"`, so cp1252 garbled `₹`. Fixed in `tests/test_core.py` and `eval/run_eval.py`; now 34 passed,
   eval literal 21/32 vs expanded 31/32, 0 violations.
+- 2026-12-04 Claude Code: task A done. `.bridge/` queue + `tools/bridge.py` (5 tests); Claude Code registered in Codex as MCP
+  server `claude-code` (tool calls need approval, refused under `codex exec`); Codex 0.162.1 has no MCP server mode. Round
+  trip: Codex filed "Add GET /healthz", Claude Code built it (`Store.ping`, 2 tests, 41 passed), status done, Codex
+  confirmed. See `docs/BRIDGE.md`. Next: task B1.
