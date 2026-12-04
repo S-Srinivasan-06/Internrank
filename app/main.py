@@ -15,7 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import config, engine, expand, ingest, net, observe, resume, rules, scheduler, tracker
+from . import config, engine, expand, filters, ingest, net, observe, resume, rules, scheduler, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -125,13 +125,63 @@ class ApplicationIn(ApplicationPatch):
     status: Status = "Applied"
 
 
+class FiltersIn(BaseModel):
+    """Every field optional: only what you send changes. preset replaces everything first."""
+    preset: Literal["none", "original"] | None = None
+    paid_only: bool | None = None
+    off_campus: bool | None = None
+    min_stipend_engineering: int | None = Field(None, ge=0, le=10_000_000)
+    min_stipend_research: int | None = Field(None, ge=0, le=10_000_000)
+    pay_stated_only: bool | None = None
+    remote_india: bool | None = None
+    summer_2027: bool | None = None
+    visa_if_overseas: bool | None = None
+    open_only: bool | None = None
+    my_batch: bool | None = None
+    strict: bool | None = None
+    work_mode: Literal["any", "remote", "onsite", "hybrid", "in_person"] | None = None
+    role_type: Literal["any", "engineering", "research"] | None = None
+    country: Literal["any", "india", "outside_india"] | None = None
+    source_types: list[Literal["direct", "ats", "university", "aggregator"]] | None = None
+    deadline_within_days: int | None = Field(None, ge=0, le=730)
+    hide_no_deadline: bool | None = None
+    posted_within_days: int | None = Field(None, ge=0, le=730)
+    companies_include: str | None = Field(None, max_length=500)
+    companies_exclude: str | None = Field(None, max_length=500)
+    title_any: str | None = Field(None, max_length=500)
+    exclude_words: str | None = Field(None, max_length=500)
+    min_fit: int | None = Field(None, ge=0, le=100)
+    hide_applied: bool | None = None
+    sort: Literal["relevance", "stipend", "deadline", "newest", "fit"] | None = None
+
+
 def card(it: dict) -> dict:
     f = it["facts"]
     return {k: it.get(k) for k in ("id", "title", "company", "url", "source", "source_host", "source_type",
                                    "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo",
                                    "matched_keywords", "snippet")} | {
         "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
-        "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass"]}
+        "fit": it.get("fit"),
+        "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass" and c.get("active", True)]}
+
+
+@app.get("/api/filters")
+def get_filters():
+    p = engine.prefs_of(store)
+    return {"filters": p, "active": filters.active_count(p), "defaults": filters.DEFAULTS,
+            "original": filters.ORIGINAL_RULES, "resume": bool(store.get_setting("resume"))}
+
+
+@app.put("/api/filters")
+async def put_filters(body: FiltersIn):
+    """Save your filters and re-check every stored listing against them."""
+    sent = body.model_dump(exclude_unset=True)
+    preset = sent.pop("preset", None)
+    base = {"none": filters.DEFAULTS, "original": filters.ORIGINAL_RULES}.get(preset, engine.prefs_of(store))
+    new = filters.merge(base | {k: v for k, v in sent.items() if v is not None})
+    store.set_setting("filters", new)
+    n = await run_in_threadpool(engine.reevaluate_all, store)
+    return get_filters() | {"listings_rechecked": n}
 
 
 @app.get("/")
@@ -226,11 +276,17 @@ async def ingest_postings(request: Request):
 def list_listings(request: Request, source: Literal["any", "agent"] = "any",
                   status: Literal["match", "needs_verification", "rejected"] | None = None,
                   limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-    """Stored listings without running a search: the Inbox, where postings sent by agents show up."""
-    items, total = store.listings_page("agent:" if source == "agent" else None, status, limit, offset)
+    """Stored listings without running a search: the Inbox, where postings sent by agents show up.
+    Your plain filters apply here too (work mode, companies, words...); rule filters are in each status."""
+    rows, _ = store.listings_page("agent:" if source == "agent" else None, status, 100_000, 0)
+    prefs = engine.prefs_of(store)
+    kept, fits = engine.filter_items(store, rows, prefs)
+    key = filters.sort_key(prefs["sort"] if prefs["sort"] != "relevance" else "newest", fits)
+    kept.sort(key=key)
+    total, items = len(kept), kept[offset: offset + limit]
     out = []
     for it in items:
-        c = card(it) | {"first_seen": it["first_seen"]}
+        c = card(it | {"fit": fits.get(it["id"])}) | {"first_seen": it["first_seen"]}
         a = store.application_for_listing(it["id"])
         out.append(c | {"application_status": a["status"] if a else None})
     return etag_json(request, {"items": out, "total": total, "limit": limit, "offset": offset})
@@ -436,7 +492,7 @@ def set_override(lid: int, body: OverrideIn):
                        note=body.note or json.dumps(body.value))
     store.set_override(it["canonical_url"], body.rule, body.value)
     ov = store.overrides(it["canonical_url"])
-    ev = rules.evaluate(it["facts"], ov, engine.rule_profile(store))
+    ev = rules.evaluate(it["facts"], ov, engine.rule_profile(store), engine.prefs_of(store))
     eff = rules.apply_overrides(it["facts"], ov)
     store.update_eval(lid, ev, eff["pay"].get("monthly_inr"), engine.location_summary(eff))
     return listing(lid)

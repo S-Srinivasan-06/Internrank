@@ -36,8 +36,8 @@
 <main class="wrap">
   <section id="view-search">
     <div class="hero">
-      <h1>Paid internships you can <mark>actually take</mark></h1>
-      <p class="sub">Hard rules run before ranking, so a strong keyword match never hides a deal-breaker.</p>
+      <h1>Search internships. <mark>Filter out</mark> what you can't take.</h1>
+      <p class="sub">Your filters run before ranking, so a strong keyword match never hides a deal-breaker.</p>
       <form id="search-form" class="searchbar" autocomplete="off">
         <svg class="search-ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
@@ -59,37 +59,99 @@
 
     <div class="layout">
       <aside class="sidebar">
-        <div class="side-card">
-          <div class="field">
-            <span class="field-label">Work mode</span>
-            <div class="seg">
-              <label><input type="radio" name="work_mode" value="any" checked><span>Any</span></label>
-              <label><input type="radio" name="work_mode" value="remote"><span>Remote</span></label>
-              <label><input type="radio" name="work_mode" value="in_person"><span>On-site</span></label>
-            </div>
+        <button type="button" id="f-toggle" class="btn btn-sm f-toggle" aria-controls="filters" aria-expanded="false">Filters <span id="f-count-m" class="count">0</span></button>
+        <form id="filters" class="side-card" autocomplete="off">
+          <div class="f-head">
+            <h2>Filters <span id="f-count" class="count">0</span></h2>
+            <span class="f-actions">
+              <button type="button" class="link-btn" id="f-original" title="Paid, off-campus, ₹40k/₹20k minimums, remote open to India, summer 2027, visa, still open, your batch">My original rules</button>
+              <button type="button" class="link-btn" id="f-clear">Clear</button>
+            </span>
           </div>
-          <div class="field">
-            <span class="field-label">Role</span>
-            <div class="seg">
-              <label><input type="radio" name="role_type" value="any" checked><span>Any</span></label>
-              <label><input type="radio" name="role_type" value="engineering"><span>Eng</span></label>
-              <label><input type="radio" name="role_type" value="research"><span>Research</span></label>
+          <label class="field"><span class="field-label">Sort by</span>
+            <select data-f="sort">
+              <option value="relevance">Relevance</option><option value="stipend">Stipend, highest first</option>
+              <option value="deadline">Deadline, soonest first</option><option value="newest">Newest first</option>
+              <option value="fit">Résumé fit</option>
+            </select></label>
+
+          <details class="f-group" open><summary>Role and place</summary>
+            <div class="field"><span class="field-label">Work mode</span>
+              <div class="seg seg-4">
+                <label><input type="radio" name="work_mode" data-f="work_mode" value="any"><span>Any</span></label>
+                <label><input type="radio" name="work_mode" data-f="work_mode" value="remote"><span>Remote</span></label>
+                <label><input type="radio" name="work_mode" data-f="work_mode" value="onsite"><span>On-site</span></label>
+                <label><input type="radio" name="work_mode" data-f="work_mode" value="hybrid"><span>Hybrid</span></label>
+              </div></div>
+            <div class="field"><span class="field-label">Role</span>
+              <div class="seg">
+                <label><input type="radio" name="role_type" data-f="role_type" value="any"><span>Any</span></label>
+                <label><input type="radio" name="role_type" data-f="role_type" value="engineering"><span>Eng</span></label>
+                <label><input type="radio" name="role_type" data-f="role_type" value="research"><span>Research</span></label>
+              </div></div>
+            <div class="field"><span class="field-label">Where</span>
+              <div class="seg">
+                <label><input type="radio" name="country" data-f="country" value="any"><span>Anywhere</span></label>
+                <label><input type="radio" name="country" data-f="country" value="india"><span>India</span></label>
+                <label><input type="radio" name="country" data-f="country" value="outside_india"><span>Abroad</span></label>
+              </div></div>
+          </details>
+
+          <details class="f-group" open><summary>Pay</summary>
+            <label class="switch"><input type="checkbox" data-f="paid_only"><span class="track"></span><span>Paid only</span></label>
+            <label class="switch"><input type="checkbox" data-f="pay_stated_only"><span class="track"></span><span>Pay must be stated</span></label>
+            <div class="f-nums">
+              <label>Engineering, min ₹/mo<input type="number" min="0" step="5000" data-f="min_stipend_engineering" placeholder="any"></label>
+              <label>Research, min ₹/mo<input type="number" min="0" step="5000" data-f="min_stipend_research" placeholder="any"></label>
             </div>
-          </div>
-          <label class="switch"><input type="checkbox" id="show-rejected"><span class="track"></span><span>Show rejected</span></label>
-          <details class="rules">
-            <summary>Hard rules</summary>
-            <ul>
-              <li>Paid and off-campus</li>
-              <li>Engineering ≥ <b id="floor-eng"></b>/mo</li>
-              <li>Research ≥ <b id="floor-res"></b>/mo</li>
-              <li>Remote must allow India</li>
-              <li>On-site: summer 2027, visa if overseas</li>
-              <li>Still open</li>
-            </ul>
             <p class="fine" id="fx-note"></p>
           </details>
-        </div>
+
+          <details class="f-group" open><summary>Eligibility</summary>
+            <label class="switch"><input type="checkbox" data-f="off_campus"><span class="track"></span><span>Open to off-campus students</span></label>
+            <label class="switch"><input type="checkbox" data-f="remote_india"><span class="track"></span><span>Remote roles must allow India</span></label>
+            <label class="switch"><input type="checkbox" data-f="summer_2027"><span class="track"></span><span>In person: starts summer 2027</span></label>
+            <label class="switch"><input type="checkbox" data-f="visa_if_overseas"><span class="track"></span><span>Abroad: visa support stated</span></label>
+            <label class="switch"><input type="checkbox" data-f="open_only"><span class="track"></span><span>Still open</span></label>
+            <label class="switch" id="f-batch"><input type="checkbox" data-f="my_batch"><span class="track"></span><span>My graduation year</span></label>
+          </details>
+
+          <details class="f-group"><summary>Dates</summary>
+            <label class="field"><span class="field-label">Closes within</span>
+              <select data-f="deadline_within_days" data-num><option value="0">Any time</option><option value="7">7 days</option>
+                <option value="14">14 days</option><option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></label>
+            <label class="switch"><input type="checkbox" data-f="hide_no_deadline"><span class="track"></span><span>Hide postings with no deadline</span></label>
+            <label class="field"><span class="field-label">First seen</span>
+              <select data-f="posted_within_days" data-num><option value="0">Any time</option><option value="1">Last 24 hours</option>
+                <option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+          </details>
+
+          <details class="f-group"><summary>Sources</summary>
+            <div class="f-checks">
+              <label><input type="checkbox" data-f="source_types" value="direct"> Employer's own site</label>
+              <label><input type="checkbox" data-f="source_types" value="ats"> Employer job board</label>
+              <label><input type="checkbox" data-f="source_types" value="university"> University or lab</label>
+              <label><input type="checkbox" data-f="source_types" value="aggregator"> Reposts</label>
+            </div>
+            <p class="fine">None ticked = all sources.</p>
+          </details>
+
+          <details class="f-group"><summary>Companies and words</summary>
+            <label class="f-text">Only these companies<input data-f="companies_include" placeholder="e.g. stripe, palantir" maxlength="500"></label>
+            <label class="f-text">Skip these companies<input data-f="companies_exclude" placeholder="comma-separated" maxlength="500"></label>
+            <label class="f-text">Title contains any of<input data-f="title_any" placeholder="e.g. backend, ML, research" maxlength="500"></label>
+            <label class="f-text">Skip if it mentions<input data-f="exclude_words" placeholder="e.g. unpaid, sales" maxlength="500"></label>
+          </details>
+
+          <details class="f-group"><summary>You</summary>
+            <label class="field"><span class="field-label">Résumé fit at least</span>
+              <select data-f="min_fit" data-num><option value="0">Off</option><option value="25">25</option><option value="50">50</option><option value="75">75</option></select></label>
+            <label class="switch"><input type="checkbox" data-f="hide_applied"><span class="track"></span><span>Hide what I applied to</span></label>
+          </details>
+
+          <label class="switch f-strict" title="When a filter can't be checked from the posting (e.g. pay not stated), hide the listing instead of showing it under To verify"><input type="checkbox" data-f="strict"><span class="track"></span><span>Hide what a filter can't confirm</span></label>
+          <label class="switch"><input type="checkbox" id="show-rejected"><span class="track"></span><span>Show filtered out</span></label>
+        </form>
       </aside>
 
       <section class="results">
@@ -105,7 +167,7 @@
         <div id="warnings" class="warnings" hidden></div>
         <div id="list" class="list"></div>
         <div id="rejected-wrap" hidden>
-          <h3 class="section-h">Rejected <span class="muted">failed a hard rule, never ranked</span></h3>
+          <h3 class="section-h">Filtered out <span class="muted">failed one of your filters, never ranked</span></h3>
           <div id="rejected" class="list"></div>
         </div>
       </section>

@@ -4,7 +4,7 @@ from datetime import date
 import httpx
 import pytest
 
-from app import config, engine
+from app import config, engine, filters
 from app.sources import BoardsProvider, LiveProvider, strip_html
 from app.store import Store
 
@@ -67,6 +67,7 @@ def test_boards_keep_only_internships_that_match_a_keyword():
 
 def test_board_text_feeds_the_rules_engine():
     store = Store(":memory:")
+    store.set_setting("filters", filters.ORIGINAL_RULES)
     res = engine.search(store, LiveProvider(BOARDS, client=client(ALL), use_cache=False), ["LLM intern"], {}, TODAY)
     by = {i["title"]: i for i in res["match"] + res["needs_verification"] + res["rejected"]}
     ml = by["Machine Learning Engineer Intern"]
@@ -164,6 +165,7 @@ def api(monkeypatch):
     from fastapi.testclient import TestClient
     from app import main
     st = Store(":memory:")
+    st.set_setting("filters", filters.ORIGINAL_RULES)   # these tests check rule outcomes
     monkeypatch.setattr(main, "store", st)
     return TestClient(main.app), st
 

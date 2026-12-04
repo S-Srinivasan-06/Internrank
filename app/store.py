@@ -240,6 +240,10 @@ class Store:
             r = self.db.execute("SELECT * FROM applications WHERE id=?", (aid,)).fetchone()
         return dict(r) if r else None
 
+    def applied_listing_ids(self) -> set[int]:
+        with self.lock:
+            return {r[0] for r in self.db.execute("SELECT listing_id FROM applications WHERE listing_id IS NOT NULL")}
+
     def application_for_listing(self, lid: int) -> dict | None:
         with self.lock:
             r = self.db.execute("SELECT * FROM applications WHERE listing_id=?", (lid,)).fetchone()

@@ -19,7 +19,8 @@ const kwHit = (kw, blob) => { const t = (kw.toLowerCase().match(/[a-z0-9]+/g) ||
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const toast = msg => { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); };
-const filters = () => ({ work_mode: $("input[name=work_mode]:checked").value, role_type: $("input[name=role_type]:checked").value });
+// Search sends no filters of its own: the server uses the ones saved from the Filters panel.
+const filters = () => ({});
 
 const avatar = name => {
   const clean = name.replace(/\(.*?\)/g, "").trim();
@@ -71,10 +72,10 @@ function jobCard(j, kind) {
 }
 
 const HELP = {
-  match: "Passed every hard rule. Ranked by keyword relevance; direct postings above reposts.",
-  needs_verification: "Nothing failed, but something couldn't be confirmed from the posting text.",
+  match: "Passed your filters (none are on until you choose). Ranked by your sort; direct postings above reposts.",
+  needs_verification: "Nothing failed, but one of your filters couldn't be confirmed from the posting text.",
   saved: "Runs daily while the app is open. If it was closed at run time, it catches up on next start.",
-  inbox: "Postings sent by your agents, newest first, with the same rule checks as a search.",
+  inbox: "Postings sent by your agents, newest first, with your filters applied.",
   applied: "Everything you have applied to. The spreadsheet is rewritten after every change.",
 };
 
@@ -243,7 +244,7 @@ async function showDetail(id) {
   const glancePay = f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/mo`
     : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()}`
     : "Not stated";
-  const floor = f.role_type === "research" ? state.status.floors.research : state.status.floors.engineering;
+  const floor = (state.filters || {})[f.role_type === "research" ? "min_stipend_research" : "min_stipend_engineering"] || 0;
   const start = f.start.summer_2027 === true ? "Summer 2027" : f.start.summer_2027 === false ? (f.start.evidence || "Not summer 2027") : "Not stated";
   const statusLabel = { match: "Match", needs_verification: "Needs verification", rejected: "Rejected" }[j.status];
   const srcType = { direct: "Direct employer", ats: "Employer job board", university: "University or lab", aggregator: "Repost / aggregator" }[j.source_type];
@@ -259,9 +260,9 @@ async function showDetail(id) {
             <h1>${esc(j.title)}</h1>
             <div class="co">${esc(j.company)} <span class="host">· ${esc(j.location_summary)}</span>${demoBadge(j)}</div></div>
         </div>
-        <div class="panel"><h2>${j.status === "rejected" ? "Why it was rejected" : "Rule checks"}</h2>
-          <ul class="checks">${ev.checks.map(c => `<li data-rule="${esc(c.rule)}"><span class="ic ${c.result}">${icon[c.result]}</span>
-            <div><b>${esc(c.rule)}</b>: ${esc(c.detail)}${c.evidence ? `<span class="ev">“${esc(c.evidence)}”</span>` : ""}
+        <div class="panel"><h2>${j.status === "rejected" ? "Why your filters hide it" : "Checks"}</h2>
+          <ul class="checks">${ev.checks.map(c => `<li data-rule="${esc(c.rule)}" class="${c.active === false ? "inactive" : ""}"><span class="ic ${c.result}">${icon[c.result]}</span>
+            <div><b>${esc(c.rule)}</b>${c.active === false ? ` <span class="off-tag" title="Turn on the matching filter to use this check">not a filter</span>` : ""}: ${esc(c.detail)}${c.evidence ? `<span class="ev">“${esc(c.evidence)}”</span>` : ""}
             ${answerUI(c)}</div></li>`).join("")}</ul>
         </div>
         ${state.keywords.length ? `<div class="panel"><h2>Keywords in posting</h2><div class="chips-row">${state.keywords.map(k =>
@@ -271,7 +272,7 @@ async function showDetail(id) {
       </div>
       <aside><div class="panel glance"><h2>At a glance</h2><dl>
         <dt>Stipend</dt><dd>${glancePay}</dd>
-        <dt>Floor</dt><dd>${inr(floor)}/mo</dd>
+        <dt>Your minimum</dt><dd>${floor ? inr(floor) + "/mo" : "None set"}</dd>
         <dt>Deadline</dt><dd>${j.deadline ? fmtDate(j.deadline) : "Not stated"}</dd>
         <dt>Start</dt><dd>${esc(start)}</dd>
         <dt>Visa</dt><dd>${f.visa.support === true ? "Supported" : f.visa.support === false ? "Not supported" : "Not stated"}</dd>
@@ -335,7 +336,6 @@ $("#save-search").addEventListener("click", async () => {
 });
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; render(); }));
 $("#show-rejected").addEventListener("change", render);
-document.querySelectorAll("input[name=work_mode],input[name=role_type]").forEach(i => i.addEventListener("change", () => state.query && runSearch(state.keywords)));
 $("#list").addEventListener("click", async e => {
   const card = e.target.closest(".job");
   if (card) { location.hash = `#/job/${card.dataset.id}`; return; }
@@ -396,6 +396,53 @@ function route() {
   }
 }
 window.addEventListener("hashchange", route);
+
+// ---------- filters panel (saved on the server, so search, Inbox, saved searches and agents all use them)
+function showFilters(r) {
+  state.filters = r.filters;
+  const form = $("#filters");
+  form.querySelectorAll("[data-f]").forEach(el => {
+    const v = r.filters[el.dataset.f];
+    if (el.type === "radio") el.checked = el.value === v;
+    else if (el.type === "checkbox" && el.dataset.f === "source_types") el.checked = v.includes(el.value);
+    else if (el.type === "checkbox") el.checked = !!v;
+    else if (el.type === "number") el.value = v ? v : "";
+    else el.value = v;
+  });
+  for (const id of ["#f-count", "#f-count-m"]) { $(id).textContent = r.active; $(id).classList.toggle("on", r.active > 0); }
+  $("#f-batch").title = r.resume ? "" : "Add your résumé (top bar) so the app knows your graduation year";
+  form.querySelectorAll("[data-f=my_batch],[data-f=min_fit]").forEach(el => el.disabled = !r.resume);
+  if (r.resume) $("[data-f=sort] option[value=fit]").disabled = false; else $("[data-f=sort] option[value=fit]").disabled = true;
+}
+function readFilter(el) {
+  const k = el.dataset.f;
+  if (k === "source_types") return [...$("#filters").querySelectorAll("[data-f=source_types]:checked")].map(x => x.value);
+  if (el.type === "checkbox") return el.checked;
+  if (el.type === "number" || "num" in el.dataset) return Math.max(0, Math.round(+el.value || 0));
+  return el.value.trim ? el.value.trim() : el.value;
+}
+let pendingFilters = {}, filterTimer = null;
+async function saveFilters(body) {
+  try {
+    const r = await api("/api/filters", { method: "PUT", body });
+    showFilters(r);
+    if (state.query) await runSearch(state.keywords);
+    loadInbox();
+  } catch (e) { toast("Filters not saved: " + e.message); }
+}
+$("#filters").addEventListener("change", e => {
+  const el = e.target.closest("[data-f]"); if (!el) return;
+  pendingFilters[el.dataset.f] = readFilter(el);
+  clearTimeout(filterTimer);                    // typing in a box or ticking several boxes: one save
+  filterTimer = setTimeout(() => { const b = pendingFilters; pendingFilters = {}; saveFilters(b); }, 350);
+});
+$("#filters").addEventListener("submit", e => e.preventDefault());
+$("#f-clear").addEventListener("click", () => saveFilters({ preset: "none" }));
+$("#f-toggle").addEventListener("click", e => {      // narrow screens: the panel folds away above the results
+  const open = $(".sidebar").classList.toggle("f-open");
+  e.currentTarget.setAttribute("aria-expanded", open);
+});
+$("#f-original").addEventListener("click", () => saveFilters({ preset: "original" }));
 
 // ---------- résumé
 function resumeView(r) {
@@ -493,8 +540,7 @@ $("#brave-clear").addEventListener("click", () => saveSettings({ brave_key: "" }
 (async function init() {
   applyStatus(await api("/api/status"));
   const s = state.status;
-  $("#floor-eng").textContent = inr(s.floors.engineering);
-  $("#floor-res").textContent = inr(s.floors.research);
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
+  showFilters(await api("/api/filters"));
   await Promise.all([loadSaved(), loadInbox(), loadApps()]); route(); render();
 })();

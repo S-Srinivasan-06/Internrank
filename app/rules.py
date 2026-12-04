@@ -1,9 +1,9 @@
-"""Hard eligibility rules. Applied before ranking; relevance can never override a failed check.
-
-Each check returns pass / fail / unknown with the evidence it used.
-  any fail     -> rejected
-  any unknown  -> needs_verification
-  all pass     -> match
+"""Eligibility checks. Each returns pass / fail / unknown with the evidence it used, and is always shown on the
+listing. Which checks decide the status is up to your filters (app/filters.py); none are on by default.
+  an active check fails      -> rejected ("filtered out")
+  an active check is unknown -> needs_verification (or rejected in strict mode)
+  otherwise                  -> match
+evaluate(f) with no prefs keeps the original fixed rule set (every check active, the config floors).
 """
 from . import config
 
@@ -32,14 +32,20 @@ def apply_overrides(f: dict, ov: dict) -> dict:
     return f
 
 
-def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None) -> dict:
-    """profile: {"grad_year": 2028} from your résumé, if uploaded. It only adds the Eligible batch check."""
+def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None, prefs: dict | None = None) -> dict:
+    """profile: {"grad_year": 2028} from your résumé, if uploaded (adds the Eligible batch check).
+    prefs: your filters. None = the original fixed rules (all checks active, config floors)."""
+    from . import filters
     ov = overrides or {}
     f = apply_overrides(f, ov)
     checks = []
     pay, loc, start, visa, opening = f["pay"], f["location"], f["start"], f["visa"], f["opening"]
-    floor = config.FLOOR_RESEARCH if f["role_type"] == "research" else config.FLOOR_ENGINEERING
-    floor_txt = f"₹{floor:,}/month floor ({f['role_type']})"
+    if prefs is None:
+        floor = config.FLOOR_RESEARCH if f["role_type"] == "research" else config.FLOOR_ENGINEERING
+    else:
+        p = filters.merge(prefs)
+        floor = p["min_stipend_research"] if f["role_type"] == "research" else p["min_stipend_engineering"]
+    floor_txt = f"₹{floor:,}/month floor ({f['role_type']})" if floor else "no minimum set"
 
     # 1. Paid, off-campus
     if pay["status"] == "unpaid":
@@ -53,8 +59,9 @@ def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None
     if pay["status"] == "known":
         ok = pay["monthly_inr"] >= floor
         checks.append(_c("Stipend", "pass" if ok else "fail",
-                         f"Guaranteed ≈ ₹{pay['monthly_inr']:,}/month vs {floor_txt}.", pay["evidence"]))
-    elif pay["status"] == "upto_only" and _ceiling_monthly(pay) is not None and _ceiling_monthly(pay) < floor:
+                         f"Guaranteed ≈ ₹{pay['monthly_inr']:,}/month" + (f" vs {floor_txt}." if floor else "."),
+                         pay["evidence"]))
+    elif floor and pay["status"] == "upto_only" and _ceiling_monthly(pay) is not None and _ceiling_monthly(pay) < floor:
         checks.append(_c("Stipend", "fail", f"Even the 'up to' ceiling (≈ ₹{_ceiling_monthly(pay):,}/month) is below the {floor_txt}.", pay["evidence"]))
     elif pay["status"] == "upto_only":
         checks.append(_c("Stipend", "unknown", f"Only an 'up to' ceiling is stated; the guaranteed amount is unknown ({floor_txt}).", pay["evidence"]))
@@ -111,7 +118,17 @@ def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None
             c["by_user"] = True
         if f["pay"].get("structured") and c["rule"] == "Stipend":
             c["from_field"] = True
-    results = {c["result"] for c in checks}
+    active = None if prefs is None else filters.active_rules(prefs)
+    strict = prefs is not None and filters.merge(prefs)["strict"]
+    if prefs is not None and filters.merge(prefs)["pay_stated_only"]:
+        for c in checks:
+            if c["rule"] == "Stipend" and c["result"] == "unknown" and not c.get("by_user"):
+                c.update(result="fail", detail=c["detail"] + " Hidden by your 'pay stated' filter.")
+    for c in checks:
+        c["active"] = active is None or c["rule"] in active
+    results = {c["result"] for c in checks if c["active"]}
+    if strict and "unknown" in results:
+        results.add("fail")
     status = "rejected" if "fail" in results else "needs_verification" if "unknown" in results else "match"
     return {"status": status, "checks": checks}
 

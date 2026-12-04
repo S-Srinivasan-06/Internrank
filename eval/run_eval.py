@@ -6,7 +6,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from app import engine, expand
+from app import engine, expand, filters
 from app.canon import canonical_url
 from app.providers import DemoProvider
 from app.store import Store
@@ -23,6 +23,7 @@ bad_urls = {canonical_url(fix[f]["url"]) for f in spec["ineligible"]}
 
 def top5(keywords):
     store = Store(":memory:")
+    store.set_setting("filters", filters.ORIGINAL_RULES)   # "violations" are measured against the original rules
     res = engine.search(store, DemoProvider(), keywords, {}, TODAY)
     ranked = res["match"] + res["needs_verification"]        # matches first, then verify, each by BM25
     return [url2fid.get(i["canonical_url"], "?") for i in ranked[:5]], ranked[:5], len(ranked)

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, engine, facts, main, resume, rules
+from app import config, engine, facts, filters, main, resume, rules
 from app.store import Store
 from eval.resume.score import spearman
 
@@ -147,6 +147,7 @@ def test_spearman_with_ties():
 @pytest.fixture
 def api(monkeypatch, tmp_path):
     st = Store(":memory:")
+    st.set_setting("filters", filters.ORIGINAL_RULES)   # the batch rule is a filter now
     monkeypatch.setattr(main, "store", st)
     monkeypatch.setattr(config, "RESUME_DIR", tmp_path / "resume")
     monkeypatch.setattr(config, "TRACKER_PATH", tmp_path / "applications.xlsx")

@@ -4,7 +4,7 @@ from datetime import date, datetime
 import httpx
 import pytest
 
-from app import config, engine, expand, facts, rules, scheduler
+from app import config, engine, expand, facts, filters, rules, scheduler
 from app.canon import canonical_url
 from app.providers import BraveProvider, DemoProvider
 from app.store import Store
@@ -22,9 +22,15 @@ def fails(fid):
     return [c["rule"] for c in status_of(fid)["checks"] if c["result"] == "fail"]
 
 
+def ruled(st: Store) -> Store:
+    """These tests check the rule outcomes, so they turn on the 'original rules' filter preset."""
+    st.set_setting("filters", filters.ORIGINAL_RULES)
+    return st
+
+
 @pytest.fixture
 def store():
-    return Store(":memory:")
+    return ruled(Store(":memory:"))
 
 
 # ---------- duplicates
@@ -203,7 +209,7 @@ def test_brave_provider_parses_results():
     p = BraveProvider("k", httpx.Client(transport=httpx.MockTransport(handler)))
     leads = p.search(["LLM intern"])
     assert seen["token"] == "k" and leads[0]["title"] == "LLM Intern" and leads[0]["company"] == "Acme"
-    s = Store(":memory:")
+    s = ruled(Store(":memory:"))
     ids = engine.process(leads, s, False, TODAY)
     # snippet says nothing about a deadline: a lead, so it needs verification rather than a match
     assert s.listing(ids[0])["status"] == "needs_verification"

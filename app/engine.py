@@ -6,7 +6,7 @@ expand (once) -> provider leads -> canonicalise + dedupe -> extract facts -> har
 import re
 from datetime import date, datetime, timezone, timedelta
 
-from . import config, facts, rules
+from . import config, facts, filters, rules
 from .canon import canonical_url, host_of, source_type, SOURCE_RANK
 from .expand import fts_query, fts_terms, text_has
 
@@ -55,6 +55,11 @@ def location_summary(f: dict) -> str:
     return f"{mode} · {NAMES.get(loc['country'], loc['country']) if loc['country'] else 'country not stated'}"
 
 
+def prefs_of(store) -> dict:
+    """Your saved filters (none active by default)."""
+    return filters.merge(store.get_setting("filters"))
+
+
 def rule_profile(store) -> dict | None:
     """The part of your résumé the hard rules use (graduation year), or None if no résumé was uploaded."""
     r = store.get_setting("resume")
@@ -62,8 +67,8 @@ def rule_profile(store) -> dict | None:
 
 
 def reevaluate_all(store) -> int:
-    """Re-run the rules on every stored listing (after a résumé upload changes the Eligible batch check)."""
-    profile = rule_profile(store)
+    """Re-run the checks on every stored listing (after your filters or résumé change)."""
+    profile, prefs = rule_profile(store), prefs_of(store)
     n = 0
     for lid in store.listing_ids():
         it = store.listing(lid)
@@ -72,7 +77,7 @@ def reevaluate_all(store) -> int:
             f = f | {"batch": facts.batch_years(f"{it['title']}. {it['text']}")}
         ov = store.overrides(it["canonical_url"])
         eff = rules.apply_overrides(f, ov)
-        store.update_eval(lid, rules.evaluate(f, ov, profile), eff["pay"].get("monthly_inr"), location_summary(eff),
+        store.update_eval(lid, rules.evaluate(f, ov, profile, prefs), eff["pay"].get("monthly_inr"), location_summary(eff),
                           facts=f)
         n += 1
     return n
@@ -80,11 +85,11 @@ def reevaluate_all(store) -> int:
 
 def process(leads: list[dict], store, demo: bool, today: date | None = None) -> list[int]:
     today = today or today_ist()
-    profile = rule_profile(store)
+    profile, prefs = rule_profile(store), prefs_of(store)
     ids = []
     for l in dedupe(leads):
         f = facts.apply_structured(facts.extract(l["title"], l["text"], today), l.get("structured"), today)
-        ev = rules.evaluate(f, store.overrides(l["canonical_url"]), profile)
+        ev = rules.evaluate(f, store.overrides(l["canonical_url"]), profile, prefs)
         ids.append(store.upsert_listing({
             "canonical_url": l["canonical_url"], "url": l["url"], "title": l["title"], "company": l["company"],
             "source": l.get("source", ""), "source_host": l["source_host"], "source_type": l["source_type"],
@@ -94,36 +99,44 @@ def process(leads: list[dict], store, demo: bool, today: date | None = None) -> 
     return list(dict.fromkeys(ids))
 
 
-def apply_filters(item: dict, filters: dict) -> bool:
-    """Optional user filters on top of the hard rules (they can only narrow results)."""
-    mode = filters.get("work_mode", "any")
-    lm = item["facts"]["location"]["mode"]
-    if mode == "remote" and lm != "remote":
-        return False
-    if mode == "in_person" and lm not in ("onsite", "hybrid"):
-        return False
-    rt = filters.get("role_type", "any")
-    if rt != "any" and item["facts"]["role_type"] != rt:
-        return False
-    return True
+def fit_scores(store, items: list[dict], needed: bool) -> dict[int, int | None]:
+    """Résumé fit per listing, computed only when a filter or the sort needs it."""
+    r = store.get_setting("resume") if needed else None
+    if not r:
+        return {}
+    from . import resume
+    return {it["id"]: resume.fit(r, f"{it['title']}\n{it['text']}")["score"] for it in items}
 
 
-def rank(store, ids: list[int], keywords: list[str], filters: dict | None = None) -> dict:
-    filters = filters or {}
+def filter_items(store, items: list[dict], prefs: dict) -> tuple[list[dict], dict[int, int | None]]:
+    """Plain filters (work mode, country, companies, words, deadline, fit, applied...) on stored listings."""
+    p = filters.merge(prefs)
+    fits = fit_scores(store, items, bool(p["min_fit"]) or p["sort"] == "fit")
+    applied = store.applied_listing_ids() if p["hide_applied"] else set()
+    kept = [it for it in items if filters.passes(it, p, applied=applied, fit=fits.get(it["id"]), today=today_ist())]
+    return kept, fits
+
+
+def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) -> dict:
+    """Your saved filters plus any given for this search. Listings failing an active filter go to 'rejected'
+    (shown as Filtered out) and are never ranked."""
+    p = prefs_of(store) | {k: v for k, v in (prefs or {}).items() if k in filters.DEFAULTS}
     items = [store.listing(i) for i in ids]
     rejected = [i for i in items if i["status"] == "rejected"]
-    eligible = [i for i in items if i["status"] != "rejected" and apply_filters(i, filters)]
-    scores = store.bm25([i["id"] for i in eligible], fts_query(keywords))
+    kept, fits = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
+    scores = store.bm25([i["id"] for i in kept], fts_query(keywords))
     out = {"match": [], "needs_verification": []}
-    for it in eligible:
+    for it in kept:
         if it["id"] not in scores:
-            continue  # eligible but no keyword hit: not relevant to this search
+            continue  # no keyword hit: not relevant to this search
         blob = f"{it['title']} {it['text']}".lower()
         it["matched_keywords"] = [k for k in keywords if text_has(blob, fts_terms(k))]
         it["score"] = scores[it["id"]] + 1.0 * SOURCE_RANK[it["source_type"]]  # bm25: lower is better
+        it["fit"] = fits.get(it["id"])
         out[it["status"]].append(it)
+    key = filters.sort_key(p["sort"], fits)
     for k in out:
-        out[k].sort(key=lambda x: x["score"])
+        out[k].sort(key=lambda x: (key(x), x["score"]))
     out["rejected"] = rejected
     return out
 

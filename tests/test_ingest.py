@@ -4,7 +4,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, engine, facts, ingest, main, rules
+from app import config, engine, facts, filters, ingest, main, rules
 from app.store import Store
 
 TOKEN = "test-token-not-a-real-secret"
@@ -14,6 +14,7 @@ FIX = {f["id"]: f for f in json.load(open("app/fixtures/listings.json", encoding
 @pytest.fixture
 def api(monkeypatch):
     st = Store(":memory:")
+    st.set_setting("filters", filters.ORIGINAL_RULES)   # these tests check rule outcomes
     monkeypatch.setattr(main, "store", st)
     monkeypatch.setattr(config, "INGEST_TOKEN", TOKEN)
     return TestClient(main.app), st

@@ -263,3 +263,11 @@ the ETH letter, and any ECG work (none found, so none claimed).
   says never to expose the whole app (only ingest is authenticated). Rating sheet column renamed
   `your_rating_skills_fit_1to5` with a how-to note. 99 tests pass. **Status: B3 built; fit eval waits on the owner's
   ratings.** Next: C (after the owner's input).
+- 2026-12-04 Claude Code: C1/C2 backend pushed (`app/net.py`, `jobs.py`, `observe.py`, `assets.py`; WAL + indexes;
+  ETag revalidation of boards: live 304s with 0 bytes on all three). UI polling and Status panel still to do.
+- 2026-12-04 Claude Code: **owner asked to remove the hard rules and add many filters.** Rules are now opt-in filters
+  (`app/filters.py`), off by default, saved in settings `filters`; checks are still computed and shown, marked
+  "not a filter" when off. 16 filter options + strict mode + 5 sorts; "My original rules" preset and Clear.
+  Inbox, search, saved searches, ingest `new_matches` and overrides all use the saved filters. Tests that check rule
+  outcomes now opt into the original preset; new `tests/test_filters.py`. 138 tests pass; keyword eval (original
+  preset) unchanged at 21/32 vs 31/32, 0 violations. UI checked in the browser at desktop and mobile widths.
