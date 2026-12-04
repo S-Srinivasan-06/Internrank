@@ -8,3 +8,5 @@ eval/resume/private/
 .venv/
 data/
 *.xlsx
+
+.vercel/

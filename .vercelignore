@@ -1,0 +1,14 @@
+.env*
+.git/
+.vercel/
+.venv/
+.pytest_cache/
+__pycache__/
+data/
+eval/
+tests/
+docs/
+.bridge/
+*.db*
+*.sqlite*
+*.xlsx

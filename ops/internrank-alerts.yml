@@ -1,0 +1,17 @@
+groups:
+  - name: internrank
+    rules:
+      - alert: InternRankUnavailable
+        expr: up{job="internrank"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus cannot scrape InternRank"
+      - alert: InternRankSourceCircuitOpen
+        expr: internrank_source_breaker_open{job="internrank"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An InternRank source circuit breaker is open"

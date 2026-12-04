@@ -1,0 +1,10 @@
+.admin { padding-block: 32px; }
+.admin h1 { margin-block: 12px 24px; }
+.admin #login { max-width: 460px; display: grid; gap: 12px; }
+.admin label { display: grid; gap: 4px; }
+.admin-actions { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.admin-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; }
+.admin-totals div { padding: 14px; background: var(--lav-100); }
+.admin-totals dd { margin: 0; font-size: 1.4rem; font-weight: 700; }
+.admin section.panel { margin-bottom: 16px; overflow-x: auto; }
+.admin caption { text-align: left; padding-block: 6px; }

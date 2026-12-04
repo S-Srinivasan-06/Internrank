@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InternRank Admin</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script defer src="/static/admin.js"></script>
+</head>
+<body><main class="wrap admin">
+  <nav><a href="/">InternRank</a></nav>
+  <h1>Search analytics</h1>
+  <form id="login" class="panel">
+    <label>Email or admin username <input name="email" type="text" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+  <p id="message" role="status"></p>
+  <section id="dashboard" hidden>
+    <div class="admin-actions">
+      <label>Period <select id="period"><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select></label>
+      <button class="btn" id="refresh">Refresh</button>
+      <button class="btn" id="logout">Sign out</button>
+    </div>
+    <dl id="totals" class="admin-totals"></dl>
+    <section class="panel"><h2>Search history</h2>
+      <table class="runs" id="history"><caption>Search activity by UTC day and expansion method</caption>
+        <thead><tr><th scope="col">Day</th><th scope="col">Expansion</th><th scope="col">Searches</th><th scope="col">Failed</th><th scope="col">Empty</th><th scope="col">Mean latency</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section class="panel"><h2>Live source health</h2>
+      <table class="runs" id="sources"><caption>Current server instance</caption>
+        <thead><tr><th scope="col">Source</th><th scope="col">Successful</th><th scope="col">Failed</th><th scope="col">P95</th><th scope="col">Circuit breaker</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </section>
+</main></body>
+</html>
