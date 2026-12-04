@@ -24,7 +24,11 @@
       </svg>
       <span class="brand-name">InternRank</span>
     </a>
-    <span id="mode-pill" class="mode" title="Nothing leaves this computer except search calls"></span>
+    <div class="top-actions">
+      <span id="mode-pill" class="mode" title="Nothing leaves this computer except calls to the search sources"></span>
+      <button id="open-sources" class="btn btn-sm" type="button">Sources</button>
+      <label class="switch" title="Use labelled demo listings instead of live sources"><input type="checkbox" id="demo-toggle"><span class="track"></span><span>Demo</span></label>
+    </div>
   </div>
 </header>
 
@@ -38,7 +42,7 @@
         <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
         <button class="btn btn-primary" type="submit">Search</button>
       </form>
-      <p id="demo-banner" class="demo-note" hidden>Demo data. Add <code>BRAVE_API_KEY</code> to <code>.env</code> for live results.</p>
+      <p id="demo-banner" class="demo-note" hidden>Showing labelled demo listings. Switch Demo off to search live sources.</p>
       <div id="kw-box" class="kw" hidden>
         <div id="kw-chips" class="chips"></div>
         <input id="kw-add" class="chip-input" type="text" placeholder="+ add keyword" aria-label="Add keyword">
@@ -95,6 +99,7 @@
           <span class="tab-ink" aria-hidden="true"></span>
         </nav>
         <p id="tab-help" class="tab-help"></p>
+        <div id="warnings" class="warnings" hidden></div>
         <div id="list" class="list"></div>
         <div id="rejected-wrap" hidden>
           <h3 class="section-h">Rejected <span class="muted">failed a hard rule, never ranked</span></h3>
@@ -106,6 +111,31 @@
 
   <section id="view-detail" hidden></section>
 </main>
+
+<dialog id="sources" class="sheet">
+  <form method="dialog" class="sheet-head"><h2>Sources</h2><button class="icon-btn" aria-label="Close">✕</button></form>
+  <section class="sheet-sec">
+    <h3>Employer job boards <span class="muted">no key needed</span></h3>
+    <p class="fine">Public job-board APIs from Greenhouse, Lever and Ashby. The slug is in the careers URL, e.g. jobs.lever.co/<b>palantir</b>. Boards are cached for 15 minutes.</p>
+    <ul id="board-list" class="board-list"></ul>
+    <form id="board-add" class="board-add" autocomplete="off">
+      <select id="b-ats" aria-label="Board type"><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option></select>
+      <input id="b-slug" placeholder="slug" required pattern="[A-Za-z0-9._\-]+" aria-label="Board slug">
+      <input id="b-company" placeholder="Company name" aria-label="Company name">
+      <button class="btn btn-sm btn-primary">Add</button>
+    </form>
+  </section>
+  <section class="sheet-sec">
+    <h3>Brave Search <span class="muted">optional, wider web coverage</span></h3>
+    <p class="fine">Saved only to <code>.env</code> on this computer and never shown again. Free key: brave.com/search/api.</p>
+    <form id="brave-form" class="board-add" autocomplete="off">
+      <input id="brave-key" type="password" placeholder="Paste API key" aria-label="Brave API key">
+      <button class="btn btn-sm btn-primary">Save</button>
+      <button id="brave-clear" type="button" class="btn btn-sm btn-quiet">Remove</button>
+    </form>
+    <p id="brave-state" class="fine"></p>
+  </section>
+</dialog>
 
 <footer class="wrap foot">Runs on this computer. Results are leads: confirm on the original posting.</footer>
 <script src="/static/app.js"></script>

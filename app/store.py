@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, search_id INTEGER, trigger TEXT, started_at TEXT, status TEXT, error TEXT,
   candidates INTEGER, matches INTEGER, verify INTEGER, rejected INTEGER, new_ids TEXT
 );
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS seen (
   search_id INTEGER, listing_id INTEGER, first_run_id INTEGER, PRIMARY KEY (search_id, listing_id)
 );
@@ -50,6 +51,18 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.db.executescript(SCHEMA)
+            self.db.commit()
+
+    # --- settings (small JSON values: demo toggle, employer boards)
+    def get_setting(self, key, default=None):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(row["value"]) if row else default
+
+    def set_setting(self, key, value):
+        with self.lock:
+            self.db.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (key, json.dumps(value)))
             self.db.commit()
 
     # --- listings

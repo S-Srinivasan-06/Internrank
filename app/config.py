@@ -13,8 +13,22 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 DB_PATH = os.getenv("DB_PATH", "internrank.db")
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
-# Demo mode: forced on by DEMO_MODE=1, and automatically on when there is no Brave key.
-DEMO_MODE = os.getenv("DEMO_MODE", "0") == "1" or not BRAVE_API_KEY
+# Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;
+# after that the toggle in the top bar decides, and the choice is saved in the database.
+DEMO_MODE = os.getenv("DEMO_MODE", "0") == "1"
+ENV_PATH = Path(os.getenv("ENV_PATH", Path(__file__).resolve().parent.parent / ".env"))
+
+
+def save_brave_key(key: str) -> None:
+    """Write BRAVE_API_KEY into the local .env (created if missing) and use it straight away."""
+    global BRAVE_API_KEY
+    key = key.strip()
+    lines = ENV_PATH.read_text(encoding="utf-8").splitlines() if ENV_PATH.exists() else []
+    lines = [l for l in lines if not l.startswith("BRAVE_API_KEY=")]
+    if key:
+        lines.append(f"BRAVE_API_KEY={key}")
+    ENV_PATH.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    BRAVE_API_KEY = key
 
 # Stipend floors in INR per month (guaranteed cash, not the top of an "up to" range).
 FLOOR_ENGINEERING = 40_000

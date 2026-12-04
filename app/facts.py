@@ -142,7 +142,7 @@ def parse_start(text: str) -> dict:
 
 def parse_visa(text: str) -> dict:
     low = " ".join(text.split()).lower()
-    neg = re.search(r"no visa sponsorship|not (?:able|eligible) to sponsor|unable to sponsor|cannot sponsor|does not sponsor|sponsorship (?:is )?not available|must (?:already )?(?:have|hold) (?:existing )?(?:work authori[sz]ation|right to work)", low)
+    neg = re.search(r"no visa sponsorship|not (?:able|eligible) to sponsor|unable to sponsor|cannot sponsor|does not sponsor|sponsorship (?:is )?not available|must (?:already )?(?:have|hold) (?:existing )?(?:work authori[sz]ation|right to work)|must (?:already )?be (?:legally )?authori[sz]ed to work in", low)
     if neg:
         return {"support": False, "evidence": neg.group(0)}
     pos = re.search(r"visa (?:sponsorship|support)[^.]{0,20}(?:available|provided|offered)|we (?:will )?sponsor|visa (?:costs?|fees?)[^.]{0,30}covered|travel and visa|work permit[^.]{0,30}(?:provided|supported|arranged)|relocation and visa support", low)

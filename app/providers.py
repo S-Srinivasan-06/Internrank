@@ -59,5 +59,14 @@ class BraveProvider:
         return out
 
 
-def get_provider():
-    return DemoProvider() if config.DEMO_MODE else BraveProvider()
+def live_config(store) -> dict:
+    from .sources import DEFAULT_BOARDS
+    return {"demo": store.get_setting("demo_mode", config.DEMO_MODE),
+            "boards": store.get_setting("boards", DEFAULT_BOARDS)}
+
+
+def get_provider(store):
+    """Demo fixtures when the demo toggle is on; otherwise employer boards plus Brave (if keyed)."""
+    from .sources import LiveProvider
+    c = live_config(store)
+    return DemoProvider() if c["demo"] else LiveProvider(c["boards"], config.BRAVE_API_KEY)

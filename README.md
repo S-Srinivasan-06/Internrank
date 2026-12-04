@@ -1,6 +1,6 @@
 # InternRank
 
-Local-only internship search and ranking. Search with keywords or plain English, expand the keywords (editable), pull leads from Brave Search, apply hard eligibility rules **before** ranking, and rank what is left with SQLite FTS5 (BM25).
+Local-only internship search and ranking. Search with keywords or plain English, expand the keywords (editable), pull live postings from employer job boards (and Brave Search if you add a key), apply hard eligibility rules **before** ranking, and rank what is left with SQLite FTS5 (BM25).
 
 No hosted database, no scraper, no auto-apply, no mandatory AI key.
 
@@ -15,8 +15,10 @@ uvicorn app.main:app --port 8000
 
 Open http://127.0.0.1:8000.
 
-- **Demo mode** (default without `BRAVE_API_KEY`, or with `DEMO_MODE=1`): results come from `app/fixtures/listings.json`, labelled "Demo fixture" on every card. Seven fixtures are modelled on real postings seen on 4 Dec 2026 and link to them; the rest are fictional (`.example` domains) and exist to exercise the rules.
-- **Live mode**: set `BRAVE_API_KEY`. One Brave request per keyword (up to 4).
+- **Live mode is the default, and needs no key.** It reads the public job-board APIs that Greenhouse, Lever and Ashby publish for each company. These are the same JSON feeds the companies' own careers pages use. Manage boards in **Sources** in the top bar. The starting boards are Palantir (Lever), Stripe (Greenhouse) and OpenAI (Ashby), and every one of their slugs resolved on 4 Dec 2026. Only internship postings that contain a search keyword are kept. A board that fails shows a warning while the other boards still search.
+- **Brave Search (optional):** paste a key in Sources, which saves it to `.env`, or set `BRAVE_API_KEY`. It sends one request per keyword (up to 4) and adds coverage across the open web.
+- **Demo toggle** (top bar): switches to `app/fixtures/listings.json`, and every card is labelled "Demo". The choice is saved. Seven fixtures are modelled on real postings and the rest are fictional (`.example` domains).
+- **Terminal check:** `python -m app.cli "AI agent intern"` runs one live search with the same rules and prints matches, items to verify and rejections.
 - **Keyword expansion**: set `GEMINI_API_KEY` for one optional Gemini call per search. Without it, or if the call fails, a local synonym map is used. The keywords are always shown and editable.
 
 ## Hard rules (applied before ranking)
@@ -39,7 +41,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 23 tests: duplicates, pay floors, India eligibility, visa, schedule, mocked Brave/Gemini
+pytest -q                 # 30 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs, settings, mocked Brave/Gemini
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
 
@@ -49,10 +51,12 @@ Result on the demo fixtures (local synonym map, no LLM): **31/32** relevant resu
 
 ```
 app/  main.py (API) · engine.py (pipeline) · facts.py (extraction) · rules.py (eligibility)
-      expand.py · providers.py (Brave, demo) · store.py (SQLite + FTS5) · scheduler.py · canon.py
+      expand.py · sources.py (Greenhouse, Lever, Ashby) · providers.py (Brave, demo) · cli.py · store.py (SQLite + FTS5) · scheduler.py · canon.py
 static/  index.html · app.js · styles.css
 tests/   eval/   docs/screenshots/
 ```
+
+The screenshots in `docs/screenshots` show live mode. They were captured on a build machine that couldn't reach the job boards, so the network was stubbed with responses in each API's real JSON format, using fictional companies (Northwind AI, Lumen Labs, Orbit AI). Everything else in those screenshots runs the real app code: the source adapters, rules, ranking, warnings and UI.
 
 ## Design notes
 

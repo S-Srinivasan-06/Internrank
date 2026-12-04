@@ -1,0 +1,174 @@
+"""Live sources.
+
+Employer job boards: the public, documented job-board APIs that Greenhouse, Lever and Ashby
+publish for each company. No key, no scraping: the same JSON the company's own careers page uses.
+Brave Search: optional extra coverage across the open web when BRAVE_API_KEY is set.
+
+Each source fails on its own. A broken board shows up as a warning, and the other sources still run.
+"""
+import html
+import re
+import time
+from datetime import datetime, timezone
+
+import httpx
+
+from . import config
+from .expand import fts_terms, text_has
+
+ATS = ("greenhouse", "lever", "ashby")
+DEFAULT_BOARDS = [  # slugs checked against the live APIs on 4 Dec 2026; edit them in the Sources panel
+    {"ats": "lever", "slug": "palantir", "company": "Palantir"},
+    {"ats": "greenhouse", "slug": "stripe", "company": "Stripe"},
+    {"ats": "ashby", "slug": "openai", "company": "OpenAI"},
+]
+INTERN_RE = re.compile(r"\bintern(ship)?s?\b|\bco-?op\b|\bapprentice(ship)?\b|\bresiden(cy|t)\b|\bfellowship\b|\btrainee\b", re.I)
+CACHE_SECONDS = 15 * 60
+_cache: dict[str, tuple[float, list[dict]]] = {}
+
+
+def strip_html(s: str | None) -> str:
+    s = html.unescape(html.unescape(s or ""))          # Greenhouse double-escapes content
+    s = re.sub(r"<(br|/p|/li|/h\d)[^>]*>", "\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", s)).strip()
+
+
+def _workplace(w: str | None) -> str:
+    return {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "on-site": "On-site"}.get((w or "").lower(), "")
+
+
+def _header(location: str, workplace: str, extra: list[str]) -> str:
+    bits = [f"Location: {location}." if location else "", f"Workplace: {workplace}." if workplace else ""] + extra
+    return " ".join(b for b in bits if b)
+
+
+def _ms_date(ms) -> str:
+    try:
+        return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%d %b %Y")
+    except Exception:
+        return ""
+
+
+# ---------- normalisers: API JSON -> raw lead {title, company, url, text, source, snippet}
+def from_lever(data: list, company: str) -> list[dict]:
+    out = []
+    for j in data:
+        c = j.get("categories") or {}
+        sal = j.get("salaryRange") or {}
+        pay = (f"Salary: {sal.get('currency', '')} {sal.get('min')} to {sal.get('max')} per {sal.get('interval', '').replace('per-', '')}."
+               if sal.get("min") else "")
+        lists = "\n".join(f"{l.get('text', '')}:\n{strip_html(l.get('content'))}" for l in j.get("lists") or [])
+        head = _header(", ".join(c.get("allLocations") or [c.get("location") or ""]), _workplace(j.get("workplaceType")),
+                       [f"Commitment: {c.get('commitment')}." if c.get("commitment") else "", pay,
+                        f"Posted {_ms_date(j['createdAt'])}." if j.get("createdAt") else ""])
+        text = "\n".join(x for x in [head, j.get("descriptionPlain", ""), lists, j.get("additionalPlain", "")] if x)
+        out.append({"title": j.get("text", ""), "company": company, "url": j.get("hostedUrl", ""),
+                    "text": text, "commitment": c.get("commitment", "")})
+    return out
+
+
+def from_greenhouse(data: dict, company: str) -> list[dict]:
+    out = []
+    for j in data.get("jobs", []):
+        dl = j.get("application_deadline")
+        head = _header((j.get("location") or {}).get("name", ""), "",
+                       [f"Apply by {dl[:10]}." if dl else ""])
+        out.append({"title": j.get("title", ""), "company": j.get("company_name") or company,
+                    "url": j.get("absolute_url", ""), "text": head + "\n" + strip_html(j.get("content")), "commitment": ""})
+    return out
+
+
+def from_ashby(data: dict, company: str) -> list[dict]:
+    out = []
+    for j in data.get("jobs", []):
+        if j.get("isListed") is False:
+            continue
+        locs = [j.get("location") or ""] + [s.get("location", "") for s in j.get("secondaryLocations") or []]
+        comp = (j.get("compensation") or {}).get("compensationTierSummary") or ""
+        workplace = _workplace(j.get("workplaceType")) or ("Remote" if j.get("isRemote") else "")
+        head = _header(", ".join(l for l in locs if l), workplace,
+                       [f"Employment type: {j.get('employmentType')}." if j.get("employmentType") else "",
+                        f"Compensation: {comp}." if comp else ""])
+        out.append({"title": j.get("title", ""), "company": company, "url": j.get("jobUrl", ""),
+                    "text": head + "\n" + (j.get("descriptionPlain") or strip_html(j.get("descriptionHtml"))),
+                    "commitment": j.get("employmentType", "")})
+    return out
+
+
+URLS = {
+    "lever": ("https://api.lever.co/v0/postings/{slug}", {"mode": "json"}, from_lever),
+    "greenhouse": ("https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", {"content": "true"}, from_greenhouse),
+    "ashby": ("https://api.ashbyhq.com/posting-api/job-board/{slug}", {"includeCompensation": "true"}, from_ashby),
+}
+
+
+class BoardsProvider:
+    """Fetches each configured employer board (cached 15 min) and keeps internship postings
+    that contain at least one search keyword."""
+    name = "boards"
+
+    def __init__(self, boards: list[dict], client: httpx.Client | None = None, use_cache: bool = True):
+        self.boards = boards
+        self.client = client or httpx.Client(timeout=20, follow_redirects=True,
+                                             headers={"User-Agent": "InternRank/1.0 (local job search)"})
+        self.use_cache = use_cache
+        self.warnings: list[str] = []
+        self.counts: dict[str, int] = {}
+
+    def fetch(self, b: dict) -> list[dict]:
+        key = f"{b['ats']}:{b['slug']}"
+        if self.use_cache and key in _cache and time.time() - _cache[key][0] < CACHE_SECONDS:
+            return _cache[key][1]
+        url, params, norm = URLS[b["ats"]]
+        r = self.client.get(url.format(slug=b["slug"]), params=params)
+        if r.status_code == 404:
+            raise ValueError(f"no {b['ats'].title()} board called '{b['slug']}'")
+        r.raise_for_status()
+        leads = norm(r.json(), b.get("company") or b["slug"].title())
+        if self.use_cache:
+            _cache[key] = (time.time(), leads)
+        return leads
+
+    def search(self, keywords: list[str]) -> list[dict]:
+        out = []
+        for b in self.boards:
+            label = f"{b.get('company') or b['slug']} ({b['ats'].title()})"
+            try:
+                leads = self.fetch(b)
+            except Exception as e:
+                self.warnings.append(f"{label}: {e}")
+                continue
+            interns = [l for l in leads if INTERN_RE.search(l["title"]) or INTERN_RE.search(l.get("commitment") or "")]
+            hits = [l for l in interns
+                    if any(text_has(f"{l['title']} {l['text']}".lower(), fts_terms(k)) for k in keywords)]
+            self.counts[label] = len(hits)
+            out += [{**l, "source": f"{b['ats'].title()} board: {b['slug']}", "snippet": l["text"][:220]} for l in hits]
+        return out
+
+
+class LiveProvider:
+    """Employer boards plus Brave when a key is set. Raises only if every source failed."""
+    name = "live"
+
+    def __init__(self, boards: list[dict], brave_key: str = "", client: httpx.Client | None = None, use_cache=True):
+        from .providers import BraveProvider
+        self.parts = [BoardsProvider(boards, client, use_cache)] if boards else []
+        if brave_key:
+            self.parts.append(BraveProvider(brave_key, client))
+        self.warnings: list[str] = []
+
+    def search(self, keywords: list[str]) -> list[dict]:
+        if not self.parts:
+            raise RuntimeError("No live sources. Add an employer board or a Brave Search key in Sources.")
+        out, ok = [], 0
+        for p in self.parts:
+            try:
+                out += p.search(keywords)
+                ok += 1 if p.name == "brave" else len(p.boards) - len(p.warnings)
+            except Exception as e:
+                self.warnings.append(f"Brave Search: {e}")
+            self.warnings += getattr(p, "warnings", [])
+        if ok == 0:
+            raise RuntimeError("Every live source failed: " + "; ".join(self.warnings))
+        return out

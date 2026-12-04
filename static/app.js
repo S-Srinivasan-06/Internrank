@@ -77,6 +77,9 @@ function render() {
   $("#c-saved").textContent = state.saved.length;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
   $("#tab-help").textContent = HELP[state.tab];
+  const w = state.tab === "saved" ? [] : (state.warnings || []);
+  $("#warnings").hidden = !w.length;
+  $("#warnings").innerHTML = w.length ? `<b>Some sources failed</b> (others still searched): ${w.map(esc).join(" · ")}` : "";
   moveInk();
   const list = $("#list");
   list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter");
@@ -115,10 +118,15 @@ async function runSearch(keywords) {
   try {
     const res = await api("/api/search", { method: "POST", body: { query: q, keywords, filters: filters() } });
     state.keywords = res.keywords; state.source = res.expansion_source;
-    state.results = res; state.newIds = new Set();
+    state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
     if (state.tab === "saved") state.tab = "match";
     renderKeywords(); render();
-  } catch (e) { $("#list").innerHTML = `<div class="empty">Search failed: ${esc(e.message)}</div>`; }
+  } catch (e) {
+    state.results = { match: [], needs_verification: [], rejected: [] }; state.warnings = [];
+    render();
+    $("#list").innerHTML = `<div class="empty">${esc(e.message.replace(/^Search provider error: /, ""))}
+      <div style="margin-top:12px"><button class="btn btn-sm" onclick="openSources()">Open Sources</button></div></div>`;
+  }
 }
 
 // ---------- detail view
@@ -225,7 +233,7 @@ $("#list").addEventListener("click", async e => {
   if (e.target.classList.contains("s-run")) {
     e.target.textContent = "Running…";
     const r = await api(`/api/saved/${sid}/run`, { method: "POST" });
-    toast(r.ok ? `Run complete: ${r.new_ids.length} new, ${r.matches} matches, ${r.needs_verification} to verify` : "Run failed: " + r.error);
+    toast(r.ok ? `Run complete: ${r.new_ids.length} new, ${r.matches} matches, ${r.needs_verification} to verify${r.warnings && r.warnings.length ? ` (${r.warnings.length} source warning${r.warnings.length > 1 ? "s" : ""})` : ""}` : "Run failed: " + r.error);
     await loadSaved();
   } else if (e.target.classList.contains("s-load")) {
     $("#q").value = s.query; await runSearch(s.keywords);
@@ -250,12 +258,48 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
-(async function init() {
-  state.status = await api("/api/status");
-  const s = state.status;
-  $("#mode-pill").textContent = s.demo_mode ? "Demo data" : "Live · Brave Search";
-  $("#mode-pill").className = "mode " + (s.demo_mode ? "" : "live");
+// ---------- mode + sources
+const ATS_NAME = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" };
+function applyStatus(s) {
+  state.status = s;
+  const n = s.boards.length, live = [n ? `${n} board${n === 1 ? "" : "s"}` : "", s.brave ? "Brave" : ""].filter(Boolean).join(" + ");
+  $("#mode-pill").textContent = s.demo_mode ? "Demo data" : `Live · ${live || "no sources"}`;
+  $("#mode-pill").className = "mode " + (s.demo_mode ? "demo" : "live");
+  $("#demo-toggle").checked = s.demo_mode;
   $("#demo-banner").hidden = !s.demo_mode;
+  $("#board-list").innerHTML = s.boards.map((b, i) => `<li><span class="ats">${ATS_NAME[b.ats]}</span><b>${esc(b.company || b.slug)}</b>
+    <span class="slug">${esc(b.slug)}</span><button class="icon-btn" data-i="${i}" aria-label="Remove ${esc(b.company || b.slug)}">✕</button></li>`).join("")
+    || `<li class="muted">No boards yet.</li>`;
+  $("#brave-state").textContent = s.brave ? "A key is saved." : "No key saved.";
+  $("#brave-clear").hidden = !s.brave;
+}
+const saveSettings = async body => applyStatus(await api("/api/settings", { method: "PUT", body }));
+function openSources() { $("#sources").showModal(); }
+$("#open-sources").addEventListener("click", openSources);
+$("#demo-toggle").addEventListener("change", async e => {
+  await saveSettings({ demo_mode: e.target.checked });
+  toast(e.target.checked ? "Demo on: labelled sample listings" : "Live: searching real job boards");
+  if (state.query) runSearch(null);
+});
+$("#board-list").addEventListener("click", async e => {
+  const i = e.target.closest("button")?.dataset.i; if (i === undefined) return;
+  await saveSettings({ boards: state.status.boards.filter((_, k) => k !== +i) });
+});
+$("#board-add").addEventListener("submit", async e => {
+  e.preventDefault();
+  const b = { ats: $("#b-ats").value, slug: $("#b-slug").value.trim(), company: $("#b-company").value.trim() };
+  try { await saveSettings({ boards: [...state.status.boards, b] }); $("#b-slug").value = $("#b-company").value = ""; }
+  catch (err) { toast(err.message); }
+});
+$("#brave-form").addEventListener("submit", async e => {
+  e.preventDefault(); const k = $("#brave-key").value.trim(); if (!k) return;
+  await saveSettings({ brave_key: k }); $("#brave-key").value = ""; toast("Brave key saved to .env");
+});
+$("#brave-clear").addEventListener("click", () => saveSettings({ brave_key: "" }));
+
+(async function init() {
+  applyStatus(await api("/api/status"));
+  const s = state.status;
   $("#floor-eng").textContent = inr(s.floors.engineering);
   $("#floor-res").textContent = inr(s.floors.research);
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");

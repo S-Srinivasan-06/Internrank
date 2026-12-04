@@ -9,11 +9,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config, engine, expand, scheduler
-from .providers import get_provider
+from .providers import get_provider as _get_provider, live_config
+from .sources import ATS
 from .store import Store
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 store = Store(config.DB_PATH)
+
+
+def get_provider():
+    return _get_provider(store)
 
 
 @asynccontextmanager
@@ -42,6 +47,18 @@ class SavedIn(BaseModel):
     schedule_time: str = config.SCHEDULE_TIME
 
 
+class Board(BaseModel):
+    ats: str
+    slug: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9._-]+$")
+    company: str = ""
+
+
+class SettingsIn(BaseModel):
+    demo_mode: bool | None = None
+    boards: list[Board] | None = None
+    brave_key: str | None = None      # write-only: never returned by the API
+
+
 class SavedPatch(BaseModel):
     enabled: bool | None = None
     schedule_time: str | None = None
@@ -64,9 +81,24 @@ def index():
 
 @app.get("/api/status")
 def status():
-    return {"demo_mode": config.DEMO_MODE, "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY),
+    c = live_config(store)
+    return {"demo_mode": c["demo"], "boards": c["boards"], "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY),
             "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE,
             "floors": {"engineering": config.FLOOR_ENGINEERING, "research": config.FLOOR_RESEARCH}}
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn):
+    if body.demo_mode is not None:
+        store.set_setting("demo_mode", body.demo_mode)
+    if body.boards is not None:
+        bad = [b.ats for b in body.boards if b.ats not in ATS]
+        if bad:
+            raise HTTPException(422, f"Unknown job board type: {bad[0]}")
+        store.set_setting("boards", [b.model_dump() | {"slug": b.slug.lower()} for b in body.boards])
+    if body.brave_key is not None:
+        config.save_brave_key(body.brave_key)
+    return status()
 
 
 @app.post("/api/expand")
@@ -81,7 +113,8 @@ def do_search(body: SearchIn):
         res = engine.search(store, get_provider(), exp["keywords"], body.filters)
     except Exception as e:
         raise HTTPException(502, f"Search provider error: {e}")
-    return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": config.DEMO_MODE,
+    return {"keywords": exp["keywords"], "expansion_source": exp["source"], "demo_mode": live_config(store)["demo"],
+            "warnings": res.get("warnings", []),
             "match": [card(i) for i in res["match"]],
             "needs_verification": [card(i) for i in res["needs_verification"]],
             "rejected": [card(i) for i in res["rejected"]]}

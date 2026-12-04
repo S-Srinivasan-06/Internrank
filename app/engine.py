@@ -108,6 +108,7 @@ def search(store, provider, keywords: list[str], filters=None, today=None) -> di
     ids = process(leads, store, provider.name == "demo", today)
     res = rank(store, ids, keywords, filters)
     res["candidate_ids"] = ids
+    res["warnings"] = list(getattr(provider, "warnings", []))
     return res
 
 
@@ -125,7 +126,7 @@ def run_saved(store, provider, sid: int, trigger: str, today=None) -> dict:
         store.db.execute("UPDATE runs SET new_ids=? WHERE id=?", (str(new).replace(" ", ""), run_id))
         store.update_saved(sid, last_run_at=started, last_status="ok", last_error=None, last_new=len(new),
                            last_matches=len(res["match"]), last_verify=len(res["needs_verification"]))
-        return {"ok": True, "run_id": run_id, "new_ids": new, "matches": len(res["match"]),
+        return {"ok": True, "run_id": run_id, "new_ids": new, "warnings": res["warnings"], "matches": len(res["match"]),
                 "needs_verification": len(res["needs_verification"]), "rejected": len(res["rejected"])}
     except Exception as e:  # recorded, shown in the UI, never crashes the scheduler
         store.record_run(search_id=sid, trigger=trigger, started_at=started, status="error", error=str(e)[:300],
