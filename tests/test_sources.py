@@ -108,3 +108,81 @@ def test_settings_api_toggles_demo_and_never_returns_the_key(tmp_path, monkeypat
     r = c.put("/api/settings", json={"boards": [{"ats": "greenhouse", "slug": "Stripe", "company": "Stripe"}]}).json()
     assert r["boards"] == [{"ats": "greenhouse", "slug": "stripe", "company": "Stripe"}]
     assert c.put("/api/settings", json={"boards": [{"ats": "workday", "slug": "x"}]}).status_code == 422
+
+
+# ---------- structured board fields beat text patterns
+def _one(leads, title):
+    return next(l for l in leads if l["title"] == title)
+
+
+def test_lever_structured_salary_mode_and_country_are_used():
+    from app import facts, rules
+    from app.sources import from_lever
+    j = {"id": "s", "text": "Data Science Intern", "hostedUrl": "https://jobs.lever.co/x/s",
+         "categories": {"commitment": "Internship", "location": "Remote - India", "allLocations": ["Remote - India"]},
+         "workplaceType": "remote", "country": "IN",
+         "salaryRange": {"currency": "INR", "interval": "per-month-salary", "min": 45000, "max": 60000},
+         "descriptionPlain": "Analytics with Python. Apply by 31 Jan 2027."}
+    lead = from_lever([j], "X")[0]
+    f = facts.apply_structured(facts.extract(lead["title"], lead["text"], TODAY), lead["structured"], TODAY)
+    assert f["pay"]["monthly_inr"] == 45000 and "salaryRange" in f["pay"]["evidence"]
+    assert f["location"]["mode"] == "remote" and f["location"]["remote_allowed"] == ["IN"]
+    assert rules.evaluate(f)["status"] == "match"
+
+
+def test_ashby_compensation_and_greenhouse_deadline():
+    from app import facts
+    from app.sources import from_ashby, from_greenhouse
+    a = from_ashby({"jobs": [{"title": "ML Intern", "location": "Zurich", "workplaceType": "OnSite", "isListed": True,
+                              "jobUrl": "https://jobs.ashbyhq.com/y/1", "descriptionPlain": "Vision models.",
+                              "address": {"postalAddress": {"addressCountry": "Switzerland"}},
+                              "compensation": {"summaryComponents": [{"compensationType": "Salary", "interval": "1 MONTH",
+                                                                       "currencyCode": "CHF", "minValue": 4000, "maxValue": 4500}]}}]}, "Y")[0]
+    f = facts.apply_structured(facts.extract(a["title"], a["text"], TODAY), a["structured"], TODAY)
+    assert f["pay"]["monthly_inr"] == 4000 * 97 and f["location"] == f["location"] | {"mode": "onsite", "country": "CH"}
+    g = from_greenhouse({"jobs": [{"title": "Intern", "absolute_url": "https://boards.greenhouse.io/z/jobs/1",
+                                   "location": {"name": "Pune"}, "application_deadline": "2026-11-30T00:00:00Z", "content": ""}]}, "Z")[0]
+    f = facts.apply_structured(facts.extract(g["title"], g["text"], TODAY), g["structured"], TODAY)
+    assert f["opening"]["open"] is False and "application_deadline" in f["opening"]["evidence"]
+
+
+# ---------- your answers
+@pytest.fixture
+def api(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    st = Store(":memory:")
+    monkeypatch.setattr(main, "store", st)
+    return TestClient(main.app), st
+
+
+def _seed(st, text):
+    lead = {"title": "LLM Intern", "company": "Q", "url": "https://jobs.lever.co/q/1", "text": text}
+    return engine.process([lead], st, demo=False, today=TODAY)[0]
+
+
+def test_answering_unknowns_moves_listing_and_survives_reruns(api):
+    c, st = api
+    lid = _seed(st, "Remote, open to candidates anywhere in India. Apply by 20 Jan 2027.")
+    assert c.get(f"/api/listing/{lid}").json()["status"] == "needs_verification"      # stipend unknown
+    r = c.put(f"/api/listing/{lid}/override", json={"rule": "Stipend", "value": {"monthly_inr": 50000}}).json()
+    assert r["status"] == "match" and r["pay_monthly_inr"] == 50000
+    stip = next(x for x in r["eval"]["checks"] if x["rule"] == "Stipend")
+    assert stip["by_user"] and stip["detail"].startswith("Set by you")
+    _seed(st, "Remote, open to candidates anywhere in India. Apply by 20 Jan 2027.")  # next search
+    assert st.listing(lid)["status"] == "match"
+    assert c.get("/api/flags").json() == []                                       # an unknown is not a misread
+    r = c.put(f"/api/listing/{lid}/override", json={"rule": "Stipend", "value": None}).json()
+    assert r["status"] == "needs_verification"
+
+
+def test_correcting_a_decided_check_files_a_misread(api):
+    c, st = api
+    lid = _seed(st, "Remote, US only. Stipend ₹60,000 per month. Apply by 20 Jan 2027.")
+    assert st.listing(lid)["status"] == "rejected"
+    r = c.put(f"/api/listing/{lid}/override",
+              json={"rule": "Work from India", "value": {"result": "pass"}, "note": "Posting allows India"}).json()
+    assert r["status"] == "match"
+    fl = c.get("/api/flags").json()
+    assert len(fl) == 1 and fl[0]["rule"] == "Work from India" and fl[0]["shown_result"] == "fail"
+    assert c.put(f"/api/listing/{lid}/override", json={"rule": "Bogus", "value": {}}).status_code == 422

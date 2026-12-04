@@ -129,6 +129,46 @@ async function runSearch(keywords) {
   }
 }
 
+// ---------- your answers (settle unknowns, correct misreads)
+const CHOICES = {
+  "Work mode": [["Remote", { mode: "remote" }], ["On-site", { mode: "onsite" }], ["Hybrid", { mode: "hybrid" }]],
+  "Location": [["In India", { country: "IN" }], ["Outside India", { country: "OTHER" }]],
+  "Paid": [["Paid", { result: "pass" }], ["Unpaid", { result: "fail" }]],
+  "Off-campus": [["Open to me", { result: "pass" }], ["Campus only", { result: "fail" }]],
+  "Work from India": [["India allowed", { result: "pass" }], ["Not allowed", { result: "fail" }]],
+  "Summer 2027": [["Starts summer 2027", { result: "pass" }], ["Different dates", { result: "fail" }]],
+  "Visa / work permit": [["Supported", { result: "pass" }], ["Not supported", { result: "fail" }]],
+  "Open": [["Still open", { result: "pass" }], ["Closed", { result: "fail" }]],
+};
+function answerControls(rule) {
+  if (rule === "Stipend") return `<form class="ans-amount"><span>₹</span><input type="number" min="0" step="1000" placeholder="guaranteed / month" required>
+    <button class="btn btn-sm">Set</button></form>`;
+  return (CHOICES[rule] || []).map(([label, v]) => `<button type="button" class="opt" data-v='${esc(JSON.stringify(v))}'>${esc(label)}</button>`).join("");
+}
+function answerUI(c) {
+  if (c.by_user) return `<div class="answer"><span class="you">Set by you</span><button type="button" class="link-btn ans-undo">Undo</button></div>`;
+  if (c.result === "unknown") return `<div class="answer"><span class="ask">You checked?</span>${answerControls(c.rule)}</div>`;
+  return `<div class="answer quiet"><button type="button" class="link-btn ans-wrong">Wrong?</button><span class="fix" hidden>${answerControls(c.rule)}</span></div>`;
+}
+async function answer(rule, value) {
+  const id = +location.hash.match(/job\/(\d+)/)[1];
+  await api(`/api/listing/${id}/override`, { method: "PUT", body: { rule, value } });
+  state.dirty = true;
+  const y = window.scrollY; await showDetail(id); window.scrollTo(0, y);
+  toast(value === null ? "Answer removed" : "Saved. This listing keeps your answer on future runs.");
+}
+$("#view-detail").addEventListener("click", e => {
+  const li = e.target.closest("li[data-rule]"); if (!li) return;
+  const rule = li.dataset.rule;
+  if (e.target.classList.contains("ans-wrong")) { e.target.hidden = true; li.querySelector(".fix").hidden = false; }
+  else if (e.target.classList.contains("ans-undo")) answer(rule, null);
+  else if (e.target.classList.contains("opt")) answer(rule, JSON.parse(e.target.dataset.v));
+});
+$("#view-detail").addEventListener("submit", e => {
+  const li = e.target.closest("li[data-rule]"); if (!li) return;
+  e.preventDefault(); answer(li.dataset.rule, { monthly_inr: Math.round(+e.target.querySelector("input").value) });
+});
+
 // ---------- detail view
 async function showDetail(id) {
   const j = await api(`/api/listing/${id}`);
@@ -154,8 +194,9 @@ async function showDetail(id) {
             <div class="co">${esc(j.company)} <span class="host">· ${esc(j.location_summary)}</span>${demoBadge(j)}</div></div>
         </div>
         <div class="panel"><h2>${j.status === "rejected" ? "Why it was rejected" : "Rule checks"}</h2>
-          <ul class="checks">${ev.checks.map(c => `<li><span class="ic ${c.result}">${icon[c.result]}</span>
-            <div><b>${esc(c.rule)}</b>: ${esc(c.detail)}${c.evidence ? `<span class="ev">“${esc(c.evidence)}”</span>` : ""}</div></li>`).join("")}</ul>
+          <ul class="checks">${ev.checks.map(c => `<li data-rule="${esc(c.rule)}"><span class="ic ${c.result}">${icon[c.result]}</span>
+            <div><b>${esc(c.rule)}</b>: ${esc(c.detail)}${c.evidence ? `<span class="ev">“${esc(c.evidence)}”</span>` : ""}
+            ${answerUI(c)}</div></li>`).join("")}</ul>
         </div>
         ${state.keywords.length ? `<div class="panel"><h2>Keywords in posting</h2><div class="chips-row">${state.keywords.map(k =>
           `<span class="chip ${kwHit(k, hay) ? "static" : "plain"}" title="${kwHit(k, hay) ? "Found in posting" : "Not found"}">${esc(k)}</span>`).join("")}</div></div>` : ""}
@@ -254,7 +295,10 @@ $("#rejected").addEventListener("click", e => { const c = e.target.closest(".job
 function route() {
   const m = location.hash.match(/^#\/job\/(\d+)/);
   if (m) showDetail(+m[1]);
-  else { $("#view-detail").hidden = true; $("#view-search").hidden = false; }
+  else {
+    $("#view-detail").hidden = true; $("#view-search").hidden = false;
+    if (state.dirty && state.query) { state.dirty = false; runSearch(state.keywords); }
+  }
 }
 window.addEventListener("hashchange", route);
 

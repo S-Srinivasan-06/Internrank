@@ -40,7 +40,8 @@ def dedupe(leads: list[dict]) -> list[dict]:
 
 
 NAMES = {"IN": "India", "US": "United States", "EU": "EU", "CH": "Switzerland", "GB": "UK", "SG": "Singapore",
-         "DE": "Germany", "CA": "Canada"}
+         "DE": "Germany", "CA": "Canada", "OTHER": "outside India", "FR": "France", "IE": "Ireland",
+         "NL": "Netherlands", "JP": "Japan", "AU": "Australia", "ES": "Spain"}
 
 
 def location_summary(f: dict) -> str:
@@ -58,8 +59,8 @@ def process(leads: list[dict], store, demo: bool, today: date | None = None) -> 
     today = today or today_ist()
     ids = []
     for l in dedupe(leads):
-        f = facts.extract(l["title"], l["text"], today)
-        ev = rules.evaluate(f)
+        f = facts.apply_structured(facts.extract(l["title"], l["text"], today), l.get("structured"), today)
+        ev = rules.evaluate(f, store.overrides(l["canonical_url"]))
         ids.append(store.upsert_listing({
             "canonical_url": l["canonical_url"], "url": l["url"], "title": l["title"], "company": l["company"],
             "source": l.get("source", ""), "source_host": l["source_host"], "source_type": l["source_type"],

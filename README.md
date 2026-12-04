@@ -34,6 +34,12 @@ Open http://127.0.0.1:8000.
 
 Ranges use the lower bound. Foreign pay uses fixed approximate rates in `app/config.py`. A search snippet is a lead, not proof: live results usually land in **Needs verification** until you check the original posting.
 
+## Fewer unknowns, and fixing misreads
+
+- **Board fields first:** for Greenhouse, Lever and Ashby postings, the board's own fields override the text patterns. These are Lever's `salaryRange`, `workplaceType`, `country` and locations, Ashby's `compensation`, `workplaceType`, `isRemote` and address, and Greenhouse's `application_deadline`. The evidence names the field, e.g. "Lever field salaryRange: INR 55,000 per month".
+- **Answer it yourself:** every unknown check in the detail view has "You checked?" controls: a stipend amount, India allowed or not, visa support, still open, and so on. Your answer is saved for that posting's URL and applied on every later search and scheduled run. "Undo" removes it.
+- **Report a misread:** "Wrong?" on a pass or fail lets you correct the check. Each correction also files a report at `GET /api/flags` with what the rules said and the evidence they used, so the patterns can be fixed against real mistakes.
+
 ## Saved searches
 
 Save a search, then use **Run now** or the daily schedule (default **14:00 IST**). Both use the same runner. A listing is flagged new only the first time a saved search sees it. **Schedules run only while this app is running**; if it was closed at 14:00, the search runs the next time you start it that day.
@@ -41,7 +47,7 @@ Save a search, then use **Run now** or the daily schedule (default **14:00 IST**
 ## Tests and evaluation
 
 ```bash
-pytest -q                 # 30 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs, settings, mocked Brave/Gemini
+pytest -q                 # 34 tests: duplicates, pay floors, India eligibility, visa, schedule, job-board APIs and their structured fields, your answers, misread reports, settings, mocked Brave/Gemini
 python -m eval.run_eval   # literal vs expanded keywords on 10 labelled queries -> eval/results.md
 ```
 

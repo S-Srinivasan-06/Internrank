@@ -12,7 +12,29 @@ def _c(rule, result, detail, evidence=None):
     return {"rule": rule, "result": result, "detail": detail, "evidence": evidence}
 
 
-def evaluate(f: dict) -> dict:
+# Answers you give in the detail view. Fact-level answers (stipend amount, work mode, country)
+# feed the rules; result-level answers settle one check. Both are labelled "Set by you".
+FACT_RULES = {"Stipend", "Work mode", "Location"}
+RESULT_RULES = {"Paid", "Off-campus", "Work from India", "Summer 2027", "Visa / work permit", "Open"}
+
+
+def apply_overrides(f: dict, ov: dict) -> dict:
+    if not ov:
+        return f
+    f = {k: (dict(v) if isinstance(v, dict) else v) for k, v in f.items()}
+    st = ov.get("Stipend")
+    if st and st.get("monthly_inr") is not None:
+        f["pay"] = {"status": "known", "monthly_inr": int(st["monthly_inr"]), "evidence": None, "by_user": True}
+    if ov.get("Work mode", {}).get("mode") in ("remote", "onsite", "hybrid"):
+        f["location"] = {**f["location"], "mode": ov["Work mode"]["mode"]}
+    if ov.get("Location", {}).get("country"):
+        f["location"] = {**f["location"], "country": ov["Location"]["country"]}
+    return f
+
+
+def evaluate(f: dict, overrides: dict | None = None) -> dict:
+    ov = overrides or {}
+    f = apply_overrides(f, ov)
     checks = []
     pay, loc, start, visa, opening = f["pay"], f["location"], f["start"], f["visa"], f["opening"]
     floor = config.FLOOR_RESEARCH if f["role_type"] == "research" else config.FLOOR_ENGINEERING
@@ -68,6 +90,17 @@ def evaluate(f: dict) -> dict:
               "Closed or past its deadline." if o is False else "Deadline or opening status not stated.")
     checks.append(_c("Open", {True: "pass", False: "fail", None: "unknown"}[o], detail, opening["evidence"]))
 
+    for c in checks:
+        o = ov.get(c["rule"])
+        if c["rule"] in RESULT_RULES and o and o.get("result") in ("pass", "fail"):
+            c.update(result=o["result"], by_user=True, evidence=None,
+                     detail="Set by you: " + ("meets this rule." if o["result"] == "pass" else "does not meet this rule."))
+        elif c["rule"] == "Stipend" and f["pay"].get("by_user"):
+            c.update(by_user=True, detail="Set by you: " + c["detail"])
+        elif c["rule"] in ("Work mode", "Location") and c["rule"] in ov:
+            c["by_user"] = True
+        if f["pay"].get("structured") and c["rule"] == "Stipend":
+            c["from_field"] = True
     results = {c["result"] for c in checks}
     status = "rejected" if "fail" in results else "needs_verification" if "unknown" in results else "match"
     return {"status": status, "checks": checks}

@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, search_id INTEGER, trigger TEXT, started_at TEXT, status TEXT, error TEXT,
   candidates INTEGER, matches INTEGER, verify INTEGER, rejected INTEGER, new_ids TEXT
 );
+CREATE TABLE IF NOT EXISTS overrides (canonical_url TEXT, rule TEXT, value TEXT, at TEXT, PRIMARY KEY (canonical_url, rule));
+CREATE TABLE IF NOT EXISTS flags (id INTEGER PRIMARY KEY, canonical_url TEXT, url TEXT, title TEXT, rule TEXT,
+  shown_result TEXT, shown_detail TEXT, evidence TEXT, note TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS seen (
   search_id INTEGER, listing_id INTEGER, first_run_id INTEGER, PRIMARY KEY (search_id, listing_id)
@@ -63,6 +66,38 @@ class Store:
         with self.lock:
             self.db.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                             (key, json.dumps(value)))
+            self.db.commit()
+
+    # --- your answers and misread reports
+    def overrides(self, canonical_url: str) -> dict:
+        with self.lock:
+            rows = self.db.execute("SELECT rule, value FROM overrides WHERE canonical_url=?", (canonical_url,)).fetchall()
+        return {r["rule"]: json.loads(r["value"]) for r in rows}
+
+    def set_override(self, canonical_url: str, rule: str, value: dict | None):
+        with self.lock:
+            if value is None:
+                self.db.execute("DELETE FROM overrides WHERE canonical_url=? AND rule=?", (canonical_url, rule))
+            else:
+                self.db.execute("INSERT INTO overrides VALUES(?,?,?,?) ON CONFLICT(canonical_url, rule) DO UPDATE "
+                                "SET value=excluded.value, at=excluded.at", (canonical_url, rule, json.dumps(value), now_iso()))
+            self.db.commit()
+
+    def add_flag(self, **kw):
+        with self.lock:
+            self.db.execute("INSERT INTO flags(canonical_url,url,title,rule,shown_result,shown_detail,evidence,note,at) "
+                            "VALUES(:canonical_url,:url,:title,:rule,:shown_result,:shown_detail,:evidence,:note,:at)",
+                            kw | {"at": now_iso()})
+            self.db.commit()
+
+    def flags(self):
+        with self.lock:
+            return [dict(r) for r in self.db.execute("SELECT * FROM flags ORDER BY id DESC")]
+
+    def update_eval(self, lid: int, ev: dict, pay_monthly_inr, location_summary: str):
+        with self.lock:
+            self.db.execute("UPDATE listings SET eval=?, status=?, pay_monthly_inr=?, location_summary=? WHERE id=?",
+                            (json.dumps(ev), ev["status"], pay_monthly_inr, location_summary, lid))
             self.db.commit()
 
     # --- listings

@@ -222,3 +222,44 @@ def _snip(text: str, pat: str, width: int = 40) -> str | None:
     s = max(0, m.start() - width)
     s = text.find(" ", s) + 1 if s > 0 and " " in text[s:m.start()] else s
     return _clip(text, s, m.end() + width)
+
+
+# ---------- structured fields from job-board APIs
+# Values here come from the board's own fields (salary range, workplace type, country, deadline),
+# so they replace whatever the text patterns guessed. Evidence names the field it came from.
+PERIOD_MONTHLY = {"month": 1, "hour": 160, "week": 4.33, "day": 21.7, "year": 1 / 12}
+COUNTRY_NAMES = {"india": "IN", "in": "IN", "ind": "IN", "united states": "US", "us": "US", "usa": "US",
+                 "united kingdom": "GB", "gb": "GB", "uk": "GB", "switzerland": "CH", "ch": "CH",
+                 "singapore": "SG", "sg": "SG", "germany": "DE", "de": "DE", "canada": "CA", "ca": "CA",
+                 "france": "FR", "fr": "FR", "ireland": "IE", "ie": "IE", "netherlands": "NL", "nl": "NL",
+                 "japan": "JP", "jp": "JP", "australia": "AU", "au": "AU", "spain": "ES", "es": "ES"}
+
+
+def country_code(name: str | None) -> str | None:
+    return COUNTRY_NAMES.get((name or "").strip().lower()) if name else None
+
+
+def apply_structured(f: dict, s: dict | None, today: date) -> dict:
+    """Merge board fields into extracted facts. Keys of s: pay {amount, currency, period, field},
+    mode, country, remote_countries, deadline (ISO date), field names for evidence."""
+    if not s:
+        return f
+    f = {k: (dict(v) if isinstance(v, dict) else v) for k, v in f.items()}
+    p = s.get("pay")
+    if p and p.get("amount") and p.get("currency") in config.INR_PER and p.get("period") in PERIOD_MONTHLY:
+        monthly = round(p["amount"] * PERIOD_MONTHLY[p["period"]] * config.INR_PER[p["currency"]])
+        f["pay"] = {"status": "known", "monthly_inr": monthly, "currency": p["currency"], "min": p["amount"],
+                    "evidence": f"{p['field']}: {p['currency']} {p['amount']:,.0f} per {p['period']}", "structured": True}
+    loc = f["location"]
+    if s.get("mode"):
+        loc["mode"] = s["mode"]
+    if s.get("country") and loc["mode"] in ("onsite", "hybrid"):
+        loc["country"] = s["country"]
+    if loc["mode"] == "remote" and s.get("remote_countries") and loc.get("remote_allowed") is None:
+        loc["remote_allowed"] = sorted(s["remote_countries"])
+        loc["evidence"] = s.get("location_field")
+    if s.get("deadline"):
+        d = date.fromisoformat(s["deadline"][:10])
+        f["opening"] = {"open": d >= today, "deadline": d.isoformat(), "evidence": f"{s.get('deadline_field')}: {d.isoformat()}"}
+    f["location"] = loc
+    return f

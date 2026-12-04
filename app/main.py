@@ -8,7 +8,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, engine, expand, scheduler
+import json
+
+from . import config, engine, expand, rules, scheduler
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS
 from .store import Store
@@ -57,6 +59,12 @@ class SettingsIn(BaseModel):
     demo_mode: bool | None = None
     boards: list[Board] | None = None
     brave_key: str | None = None      # write-only: never returned by the API
+
+
+class OverrideIn(BaseModel):
+    rule: str
+    value: dict | None = None     # None clears your answer
+    note: str = Field("", max_length=300)
 
 
 class SavedPatch(BaseModel):
@@ -125,7 +133,36 @@ def listing(lid: int):
     it = store.listing(lid)
     if not it:
         raise HTTPException(404, "Not found")
-    return it
+    ov = store.overrides(it["canonical_url"])
+    return it | {"overrides": ov, "facts": rules.apply_overrides(it["facts"], ov)}
+
+
+@app.put("/api/listing/{lid}/override")
+def set_override(lid: int, body: OverrideIn):
+    """Settle a check yourself. Changing a check the rules had already decided also files a
+    misread report (GET /api/flags) so the patterns can be fixed later."""
+    it = store.listing(lid)
+    if not it:
+        raise HTTPException(404, "Not found")
+    if body.rule not in rules.FACT_RULES | rules.RESULT_RULES:
+        raise HTTPException(422, f"Unknown rule: {body.rule}")
+    shown = next((c for c in it["eval"]["checks"] if c["rule"] == body.rule), None)
+    if body.value is not None and shown and shown["result"] in ("pass", "fail") and not shown.get("by_user"):
+        store.add_flag(canonical_url=it["canonical_url"], url=it["url"], title=it["title"], rule=body.rule,
+                       shown_result=shown["result"], shown_detail=shown["detail"], evidence=shown.get("evidence"),
+                       note=body.note or json.dumps(body.value))
+    store.set_override(it["canonical_url"], body.rule, body.value)
+    ov = store.overrides(it["canonical_url"])
+    ev = rules.evaluate(it["facts"], ov)
+    eff = rules.apply_overrides(it["facts"], ov)
+    store.update_eval(lid, ev, eff["pay"].get("monthly_inr"), engine.location_summary(eff))
+    return listing(lid)
+
+
+@app.get("/api/flags")
+def flags():
+    """Every check you corrected, with what the rules had said and the evidence they used."""
+    return store.flags()
 
 
 @app.get("/api/saved")
