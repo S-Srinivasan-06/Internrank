@@ -405,6 +405,10 @@ def pay_text(pay: dict) -> str | None:
     return f"{cur} {amount}" + (f"/{PERIOD_WORD.get(per, per)}" if per != "total" else " in total")
 
 
+def is_reference(card: dict) -> bool:
+    return bool((card.get("facts") or {}).get("reference_lead")) or card.get("source") == "Reference list"
+
+
 def build_row(lead: dict, today) -> dict:
     f = facts.apply_structured(facts.extract(lead["title"], lead.get("text") or "", today), lead.get("structured"), today)
     for key in ("opens_at", "reference_lead"):
@@ -437,25 +441,11 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
     """One full refresh. Safe to run while searches are served: they keep using the previous version."""
     from .providers import live_config
     from .store import Store
-    include_reference = boards is None
     if boards is None:
         seen = {(b["ats"], b["slug"]) for b in INDEX_BOARDS}
         boards = INDEX_BOARDS + [b for b in live_config(Store(":memory:"))["boards"] if (b["ats"], b["slug"]) not in seen]
     started = now_iso()
     leads, report, fetch_s = collect(boards, client)
-    if include_reference:
-        from .reference_jobs import ReferenceJobs
-        seeds = ReferenceJobs().search([])
-        # A missing application page is evidence of closure. A reachable page alone
-        # cannot establish that a program currently accepts applications.
-        pool = ThreadPoolExecutor(max_workers=8)
-        checks = {pool.submit(page_status, seed["url"], client): seed for seed in seeds}
-        done, _ = wait(checks, timeout=12)
-        for check in done:
-            if check.result() is False:
-                checks[check]["source_closed"] = True
-        pool.shutdown(wait=False, cancel_futures=True)
-        leads.extend(seeds)
     today = engine.today_ist()
     rows = {}
     for lead in engine.dedupe([l for l in leads if l.get("url") and l.get("title")]):
@@ -493,6 +483,8 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
     # (a "latest N" feed's posting is only deleted once it is old: its absence there proves nothing sooner)
     removed = [i for i, r in old.items() if i not in rows and r.get("gone_at") and src_ok(r["card"])
                and age_seconds(r["gone_at"]) >= SECOND_STRIKE_AFTER and not scrolled_off(r)]
+    # the hand-made reference list is no longer indexed: only postings an employer or feed actually lists
+    removed += [i for i, r in old.items() if i not in rows and is_reference(r["card"])]
     seen = []
     meta = {"version": int(time.time() * 1000), "built_at": started, "seen": seen,
             "stats": {"postings": len(rows), "written": len(new_or_changed), "embedded_now": len(vecs or []),
@@ -542,7 +534,7 @@ class Index:
             self.checked = now
             if v == self.version and self.version is not None:
                 return
-            rows = [r for r in st.rows() if not r.get("gone_at")]
+            rows = [r for r in st.rows() if not r.get("gone_at") and not is_reference(r["card"])]
             self._load(rows, st.meta())
             self.version = v
 

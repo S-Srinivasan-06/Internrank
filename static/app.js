@@ -88,7 +88,6 @@ function factLine(j, others) {
   if (j.duration_months) add(`About ${esc(j.duration_months)} months`);
   if ((j.skills || []).length) add(`${j.skills_required ? "Required" : "Skills"}: <b>${esc(few(j.skills, 6))}</b>`);
   if ((j.degree || []).length) add(`Degree: ${esc(j.degree.join(", "))}`);
-  if (j.reference_lead) add("Reference lead");
   if (others) add(`${others} other application${others > 1 ? "s" : ""} here`);
   return facts.join("");
 }
