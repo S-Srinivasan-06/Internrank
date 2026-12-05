@@ -450,8 +450,8 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
     if (token !== accessToken || requestId !== searchRequest) return;
     state.page = 1;
     state.keywords = res.keywords; state.source = res.expansion_source;
-    $("#browse-note").textContent = referenceOnly ? "Indexed postings and reference leads. Check availability at the source." : "Showing available listings with your filters.";
-    $("#browse-note").hidden = !res.browse;
+    $("#browse-note").textContent = "Showing available listings with your filters.";
+    $("#browse-note").hidden = !res.browse || referenceOnly;
     state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
     if (!state.draft) renderLocations();
     if (state.tab === "saved") state.tab = "match";
@@ -662,13 +662,13 @@ async function loadSaved() { state.saved = await api("/api/saved"); render(); }
 // ---------- events
 function setStage(value) {
   state.stage = ["live","future","closed"].includes(value) ? value : null;
-  document.querySelectorAll("[data-stage]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.stage === state.stage)));
+  const radio = document.querySelector(`[name=stage][value="${state.stage || ""}"]`);
+  if (radio) radio.checked = true;
 }
-$("#availability").onclick = event => {
-  const b = event.target.closest("[data-stage]"); if (!b) return;
-  setStage(state.stage === b.dataset.stage ? null : b.dataset.stage);
+$("#availability").addEventListener("change", event => {
+  setStage(event.target.value);
   runSearch(undefined, false, state.view === "reference" || !state.query);
-};
+});
 $("#reference-search").onclick = () => runSearch(null, true, true);
 function changeSearchPage(step) {
   state.page += step;
