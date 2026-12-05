@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from eval.eligibility_fixture import BENCHMARK_FILTERS
 from app import config, engine, facts, filters, main, resume, rules
 from app.store import Store
 from eval.resume.score import spearman
@@ -88,7 +89,7 @@ def test_batch_years(text, years):
 
 def _eval(text, grad):
     f = facts.extract("Software Engineering Intern", text, TODAY)
-    return rules.evaluate(f, None, {"grad_year": grad} if grad else None)
+    return rules.evaluate(f, None, {"grad_year": grad} if grad else None, prefs={"my_batch": True})
 
 
 def test_eligible_batch_rule():
@@ -147,7 +148,7 @@ def test_spearman_with_ties():
 @pytest.fixture
 def api(monkeypatch, tmp_path):
     st = Store(":memory:")
-    st.set_setting("filters", filters.ORIGINAL_RULES)   # the batch rule is a filter now
+    st.set_setting("filters", BENCHMARK_FILTERS)   # the batch rule is a filter now
     monkeypatch.setattr(main, "store", st)
     monkeypatch.setattr(config, "RESUME_DIR", tmp_path / "resume")
     monkeypatch.setattr(config, "TRACKER_PATH", tmp_path / "applications.xlsx")

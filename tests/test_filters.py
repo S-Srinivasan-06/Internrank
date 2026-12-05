@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+from eval.eligibility_fixture import BENCHMARK_FILTERS
 from app import config, engine, expand, filters, main, rules
 from app.providers import DemoProvider
 from app.store import Store
@@ -33,14 +34,15 @@ def test_no_rule_hides_anything_by_default():
     assert any(c["result"] == "fail" and not c["active"] for c in unpaid["eval"]["checks"])   # still shown as a fact
 
 
-def test_original_preset_matches_the_old_fixed_rules():
+def test_explicit_eligibility_choices_match_stored_results():
     st = Store(":memory:")
-    st.set_setting("filters", filters.ORIGINAL_RULES)
+    st.set_setting("filters", BENCHMARK_FILTERS)
     engine.process(DemoProvider().items, st, True, TODAY)
     for i in st.listing_ids():
         it = st.listing(i)
         fid = next(k for k, f in FIX.items() if f["title"] == it["title"])
-        old = rules.evaluate(it["facts"])["status"]              # no prefs = the original rules
+        old = rules.evaluate(it["facts"], prefs=BENCHMARK_FILTERS)["status"]
+        assert rules.evaluate(it["facts"])["status"] == "match"
         assert it["status"] == old, fid
 
 
@@ -127,8 +129,8 @@ def test_filters_api_saves_rechecks_and_validates(api):
     r = client.put("/api/filters", json={"paid_only": True, "work_mode": "remote"}).json()
     assert r["active"] == 2 and r["listings_rechecked"] == len(st.listing_ids())
     assert any(st.listing(i)["status"] == "rejected" for i in st.listing_ids())
-    r = client.put("/api/filters", json={"preset": "original"}).json()
-    assert r["filters"] == filters.ORIGINAL_RULES
+    assert "original" not in g
+    assert client.put("/api/filters", json={"preset": "original"}).status_code == 422
     r = client.put("/api/filters", json={"preset": "none"}).json()
     assert r["active"] == 0 and {st.listing(i)["status"] for i in st.listing_ids()} == {"match"}
     assert client.put("/api/filters", json={"work_mode": "moon"}).status_code == 422

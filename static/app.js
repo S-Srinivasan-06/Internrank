@@ -46,12 +46,6 @@ const toast = msg => { const t = document.createElement("div"); t.className = "t
 // Search sends no filters of its own: the server uses the ones saved from the Filters panel.
 const filters = () => state.status?.hosted ? state.filters : {};
 
-const avatar = name => {
-  const clean = name.replace(/\(.*?\)/g, "").trim();
-  const init = clean.split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const k = [...clean].reduce((a, c) => a + c.charCodeAt(0), 0) % 4;   // four tones from the palette
-  return `<div class="avatar av-${k}">${esc(init)}</div>`;
-};
 function daysLeft(iso) {
   if (!iso) return null;
   const d = new Date(iso + "T23:59:59+05:30");
@@ -61,6 +55,7 @@ function fmtDate(iso) {
   return new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 function payTag(j) {
+  if (j.pay_text) return `<span class="tag pay"><b>${esc(j.pay_text)}</b></span>`;
   if (j.pay_monthly_inr) return `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/mo</span>`;
   const label = { upto_only: "Only an 'up to' figure", paid_amount_unknown: "Paid, amount not stated",
                   unclear_period: "Pay period unclear", unknown: "Pay not stated", unpaid: "Unpaid" }[j.pay_status] || "Pay unclear";
@@ -95,9 +90,7 @@ function jobCard(j, kind) {
     .map(r => esc(r.result === "unknown" && /unconfirmed|not stated/.test(r.detail || "") ? r.detail : r.rule)).join(" · ")}</div>`;
   if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
   const known = [], missing = [];
-  if (j.pay_monthly_inr) known.push(j.pay_text   // the employer's own figure first, then the ₹/month used for sorting
-    ? `<span class="tag pay" title="Converted at the fixed rates under Pay"><b>${esc(j.pay_text)}</b>&nbsp;≈ ${inr(j.pay_monthly_inr)}/mo</span>`
-    : `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/mo</span>`);
+  if (j.pay_text || j.pay_monthly_inr) known.push(payTag(j));
   else if (["unknown", null, undefined].includes(j.pay_status)) missing.push("pay"); else known.push(payTag(j));
   // "Mode unknown · country not stated": keep what is known as a tag, list the rest under Not stated
   const parts = (j.location_summary || "").split(" · ").filter(Boolean);
@@ -108,7 +101,7 @@ function jobCard(j, kind) {
   if (!j.deadline) missing.push("deadline");
   if (j.duration_months) known.push(`<span class="tag">About ${esc(j.duration_months)} months</span>`);
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}" data-url="${esc(j.url)}">
-    ${avatar(j.company)}
+
     <div>
       <h4>${esc(j.title)}</h4>${j.gone_at ? `<span class="tag gone" title="The job board stopped listing it ${esc(fmtDate(j.gone_at.slice(0, 10)))}">Taken down</span>` : ""}
       <div class="co">${esc(j.company)} <span class="host">· ${esc(discoverySource(j) || j.source_host)}</span>${demoBadge(j)}</div>
@@ -275,9 +268,9 @@ function render(quiet = false) {
   if (total > 50) $("#tab-help").textContent = "Showing " + (start + 1) + "-" + (start + items.length) + " of " + total + ".";
   state.cards = new Map(r[state.tab].map(j => [String(j.id), j]));
   const nVerify = r.totals?.needs_verification ?? r.needs_verification.length;
-  const nRef = state.status?.reference_count;
+
   const empty = !state.query
-    ? `Search above${nRef ? `, or <button type="button" class="btn btn-sm" data-act="reference">Browse ${nRef} reference leads</button>` : "."}`
+    ? `Search above or <button type="button" class="btn btn-sm" data-act="reference">browse all postings</button>.`
     : state.tab === "match" && nVerify
       ? `No confirmed matches. ${nVerify} posting${nVerify > 1 ? "s don't" : " doesn't"} say enough to confirm your filters.<br><button type="button" class="btn btn-sm" data-act="verify">Review ${nVerify} lead${nVerify > 1 ? "s" : ""}</button>`
       : (state.filterSettings?.active ? `Nothing passes these filters. <button type="button" class="btn btn-sm" data-act="clear">Clear all filters</button>` : "Nothing found for this search. Try broader words.");
@@ -381,7 +374,7 @@ function renderKeywords() {
 let searchRequest = 0;
 async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) {
   const q = referenceOnly ? "Reference list" : $("#q").value.trim();
-  if (!q) return;
+  if (!q && !referenceOnly) return runSearch(null, true, true);
   const token = accessToken;
   const requestId = ++searchRequest;
   state.query = q;
@@ -391,11 +384,11 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
   $("#list").innerHTML = skeletonRows(4);
   $("#list").setAttribute("aria-busy", "true");
   try {
-    const res = await api("/api/search", { method: "POST", body: { query: q, keywords, filters: filters(), ignore_intent: ignoreIntent, reference_only: referenceOnly, snapshot: true } });
+    const res = await api("/api/search", { method: "POST", body: { query: referenceOnly ? "" : q, keywords, use_llm: !!accessToken, filters: { ...filters(), availability: state.stage }, ignore_intent: ignoreIntent, reference_only: false, snapshot: true } });
     if (token !== accessToken || requestId !== searchRequest) return;
     state.page = 1;
     state.keywords = res.keywords; state.source = res.expansion_source;
-    $("#browse-note").textContent = referenceOnly ? "Reference list. Check availability at the source." : "Showing available listings with your filters.";
+    $("#browse-note").textContent = referenceOnly ? "Indexed postings and reference leads. Check availability at the source." : "Showing available listings with your filters.";
     $("#browse-note").hidden = !res.browse;
     state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
     if (!state.draft) renderLocations();
@@ -522,7 +515,7 @@ async function showDetail(id) {
   const j = await api(`/api/listing/${id}`);
   const f = j.facts, ev = j.eval;
   const icon = IC;
-  const glancePay = f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/mo`
+  const glancePay = j.pay_text ? esc(j.pay_text) : f.pay.monthly_inr ? `${inr(f.pay.monthly_inr)}/mo`
     : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()}`
     : "Not stated";
   const floor = (state.filters || {})[f.role_type === "research" ? "min_stipend_research" : "min_stipend_engineering"] || 0;
@@ -537,7 +530,7 @@ async function showDetail(id) {
     <a class="back" href="#/"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Back to results</a>
     <div class="detail">
       <div>
-        <div class="d-head">${avatar(j.company)}
+        <div class="d-head">
           <div><span class="status-badge st-${j.status}">${statusLabel}</span>
             <h1>${esc(j.title)}</h1>${j.gone_at ? `<p class="gone-note">Its job board stopped listing this posting on ${esc(fmtDate(j.gone_at.slice(0, 10)))}: it was probably filled or taken down.</p>` : ""}
             <div class="co">${esc(j.company)} <span class="host">· ${esc(j.location_summary)}</span>${demoBadge(j)}</div></div>
@@ -605,6 +598,15 @@ function savedView() {
 async function loadSaved() { state.saved = await api("/api/saved"); render(); }
 
 // ---------- events
+function setStage(value) {
+  state.stage = ["live","future","closed"].includes(value) ? value : null;
+  document.querySelectorAll("[data-stage]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.stage === state.stage)));
+}
+$("#availability").onclick = event => {
+  const b = event.target.closest("[data-stage]"); if (!b) return;
+  setStage(state.stage === b.dataset.stage ? null : b.dataset.stage);
+  runSearch(undefined, false, state.view === "reference" || !state.query);
+};
 $("#reference-search").onclick = () => runSearch(null, true, true);
 function changeSearchPage(step) {
   state.page += step;
@@ -812,8 +814,8 @@ async function saveFilters(body) {
   body = pruned(body, state.filters);
   if (state.status.hosted) {
     const { preset, ...edits } = body;
-    const { defaults, original } = state.filterSettings;
-    const base = preset === "none" ? defaults : preset === "original" ? original : state.filters;
+    const { defaults } = state.filterSettings;
+    const base = preset === "none" ? defaults : state.filters;
     const next = { ...base, ...edits };
     if (!state.filterSettings.resume) next.my_batch = false;
     const active = Object.keys(defaults).filter(k => !["sort", "strict", "hide_removed"].includes(k)
@@ -880,8 +882,8 @@ async function preview() {
   const reference = state.view === "reference";
   if (!reference && !state.query) { button.textContent = "Apply filters"; return; }
   try {
-    const r = await api("/api/search", { method: "POST", body: { query: reference ? "Reference list" : state.query, reference_only: reference,
-      keywords: reference || state.source !== "edited" ? undefined : state.keywords, filters: state.draft, snapshot: true, preview: true } });
+    const r = await api("/api/search", { method: "POST", body: { query: reference ? "" : state.query, use_llm: !!accessToken,
+      keywords: reference || state.source !== "edited" ? undefined : state.keywords, filters: { ...state.draft, availability: state.stage }, snapshot: true, preview: true } });
     if (id !== previewRequest || !state.draft) return;
     state.draftFacets = r.facets; state.draftTotals = r.totals; renderLocations();
     const m = r.totals.match, v = r.totals.needs_verification;
@@ -890,7 +892,7 @@ async function preview() {
 }
 $("#f-toggle").addEventListener("click", () => {
   if (narrow()) return openSheet();
-  const open = $(".sidebar").classList.toggle("f-open"); $("#f-toggle").setAttribute("aria-expanded", open);
+  const open = !$(".layout").classList.toggle("filters-hidden"); $("#f-toggle").setAttribute("aria-expanded", open);
 });
 $("#f-cancel").addEventListener("click", closeSheet);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && state.draft) closeSheet(); });
@@ -918,7 +920,8 @@ document.addEventListener("click", e => {             // buttons inside empty st
 function writeUrl() {
   if (!state.status?.hosted || !state.filterSettings || state.applyingUrl) return;
   const u = new URLSearchParams(), d = state.filterSettings.defaults;
-  if (state.view === "reference") u.set("view", "reference"); else if (state.query) u.set("q", state.query);
+  if (state.stage) u.set("stage", state.stage);
+  if (state.view !== "reference" && state.query) u.set("q", state.query);
   for (const [k, v] of Object.entries(state.filters)) {
     if (JSON.stringify(v) === JSON.stringify(d[k])) continue;
     for (const x of Array.isArray(v) ? v : [v]) u.append(k, x);
@@ -940,15 +943,15 @@ function readUrl() {
 function applyUrl() {
   if (!state.status?.hosted) return;
   const { f, q, reference } = readUrl();
+  setStage(new URLSearchParams(location.search).get("stage"));
   state.applyingUrl = true;
   const active = Object.keys(f).filter(k => !["sort", "strict", "hide_removed"].includes(k) && JSON.stringify(f[k]) !== JSON.stringify(state.filterSettings.defaults[k])).length;
   showFilters({ ...state.filterSettings, filters: f, active });
   if (reference) runSearch(undefined, false, true).finally(() => { state.applyingUrl = false; });
   else if (q) { $("#q").value = q; runSearch().finally(() => { state.applyingUrl = false; }); }
-  else { state.applyingUrl = false; state.query = ""; state.view = null; state.results = { match: [], needs_verification: [], rejected: [] }; render(); }
+  else runSearch(null, true, true).finally(() => { state.applyingUrl = false; });
 }
 window.addEventListener("popstate", applyUrl);
-$("#f-original").addEventListener("click", () => state.draft ? replaceDraft(state.filterSettings.original) : saveFilters({ preset: "original" }));
 for (const radio of document.querySelectorAll("[name=viewby]")) radio.addEventListener("change", e => {
   state.by = e.target.value; localStorage.setItem("ir.by", state.by); state.page = 1; render();
 });
@@ -1022,6 +1025,8 @@ $("#resume-out").addEventListener("click", e => {
   if (pick) editSkills({ add: [pick.dataset.skill] });
 });
 function syncAccountButtons() {
+  $("#ask-btn").hidden = $("#ask-help").hidden = !accessToken;
+  if (!accessToken) { chatLog.length = 0; $("#ask-box").hidden = true; }
   const allowed = state.status.accounts ? !!accessToken : !state.status.hosted;
   $("#open-login").hidden = !state.status.accounts || allowed;
   $("#open-resume").hidden = $("#open-profile").hidden = !allowed;
@@ -1191,7 +1196,6 @@ async function loadFit(id) {
 const ATS_NAME = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" };
 function applyStatus(s) {
   state.status = s;
-  $("#ai-search-label").hidden = !s.llm;
   $("#demo-toggle").checked = s.demo_mode;
   $("#demo-banner").hidden = !s.demo_mode;
   $("#board-list").innerHTML = s.boards.map((b, i) => `<li><span class="ats">${ATS_NAME[b.ats]}</span><b>${esc(b.company || b.slug)}</b>
@@ -1323,7 +1327,7 @@ async function ask() {
     const link = n => { const c = r.citations.find(x => x.n === n);
       return c ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title + " · " + c.company)}">[${n}]</a>` : ""; };
     const html = esc(r.answer).replace(/\[(\d+)\]/g, (_, n) => link(+n)).replace(/\n/g, "<br>")
-      + (r.citations.length ? `<ul class="ask-cites">${r.citations.map(c => `<li>[${c.n}] <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> · ${esc(c.company)}</li>`).join("")}</ul>` : "");
+      + (!r.fallback && r.citations.length ? `<ul class="ask-cites">${r.citations.map(c => `<li>[${c.n}] <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> · ${esc(c.company)}</li>`).join("")}</ul>` : "");
     chatLog.push({ role: "assistant", content: r.answer, html });
     draw();
   } catch (e) { chatLog.pop(); draw(`<p class="fine err">${esc(e.message)}</p>`); }
@@ -1346,19 +1350,20 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
     document.querySelectorAll("[data-local-only]").forEach(el => { el.hidden = true; });
   }
   syncAccountButtons();
+  $("#f-toggle").setAttribute("aria-expanded", String(!narrow()));
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
   $("#resume-ai-row").hidden = !s.llm;
   if (s.resume_vision) {
     $("#resume-file").accept += ",.png,.jpg,.jpeg";
     $("#resume-formats").textContent = "PDF, DOCX, PNG or JPG";
   }
-  if (s.reference_count) $("#reference-search").textContent = `Browse ${s.reference_count} reference leads`;
+
   showFilters(await api("/api/filters"));
   if (!s.hosted) await Promise.all([loadSaved(), loadInbox(), loadApps()]); else await loadApps();
   document.querySelector(`[name=viewby][value="${state.by === "companies" ? "companies" : "postings"}"]`).checked = true;
   $("#co-sort").value = state.coSort;
   route(); render();
-  if (s.hosted && location.search) applyUrl();
+  if (s.hosted && location.search) applyUrl(); else if (!location.hash.startsWith("#/job/")) runSearch(null, true, true);
   api("/api/locations").then(c => { state.catalog = c; renderLocations(); filterChips(); }).catch(() => {});
   pollChanges();
 })();

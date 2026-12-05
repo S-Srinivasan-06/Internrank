@@ -3,7 +3,7 @@ listing. Which checks decide the status is up to your filters (app/filters.py); 
   an active check fails      -> rejected ("filtered out")
   an active check is unknown -> needs_verification (or rejected in strict mode)
   otherwise                  -> match
-evaluate(f) with no prefs keeps the original fixed rule set (every check active, the config floors).
+Omitted preferences use the same neutral defaults as an empty filter form.
 """
 from . import config, facts
 
@@ -34,17 +34,14 @@ def apply_overrides(f: dict, ov: dict) -> dict:
 
 def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None, prefs: dict | None = None) -> dict:
     """profile: {"grad_year": 2028} from your résumé, if uploaded (adds the Eligible batch check).
-    prefs: your filters. None = the original fixed rules (all checks active, config floors)."""
+    prefs: your filters. None leaves every eligibility check optional."""
     from . import filters
     ov = overrides or {}
     f = apply_overrides(f, ov)
     checks = []
     pay, loc, start, visa, opening = f["pay"], f["location"], f["start"], f["visa"], f["opening"]
-    if prefs is None:
-        floor = config.FLOOR_RESEARCH if f["role_type"] == "research" else config.FLOOR_ENGINEERING
-    else:
-        p = filters.merge(prefs)
-        floor = p["min_stipend_research"] if f["role_type"] == "research" else p["min_stipend_engineering"]
+    p = filters.merge(prefs)
+    floor = p["min_stipend_research"] if f["role_type"] == "research" else p["min_stipend_engineering"]
     floor_txt = f"₹{floor:,}/month floor ({f['role_type']})" if floor else "no minimum set"
 
     # 1. Paid, off-campus
@@ -125,14 +122,14 @@ def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None
             c["by_user"] = True
         if f["pay"].get("structured") and c["rule"] == "Stipend":
             c["from_field"] = True
-    active = None if prefs is None else filters.active_rules(prefs)
-    strict = prefs is not None and filters.merge(prefs)["strict"]
-    if prefs is not None and filters.merge(prefs)["pay_stated_only"]:
+    active = filters.active_rules(p)
+    strict = p["strict"]
+    if p["pay_stated_only"]:
         for c in checks:
             if c["rule"] == "Stipend" and c["result"] == "unknown" and not c.get("by_user"):
                 c.update(result="fail", detail=c["detail"] + " Hidden by your 'pay stated' filter.")
     for c in checks:
-        c["active"] = active is None or c["rule"] in active
+        c["active"] = c["rule"] in active
     results = {c["result"] for c in checks if c["active"]}
     if strict and "unknown" in results:
         results.add("fail")

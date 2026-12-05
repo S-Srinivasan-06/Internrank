@@ -229,7 +229,7 @@ class ApplicationIn(ApplicationPatch):
 
 class FiltersIn(BaseModel):
     """Every field optional: only what you send changes. preset replaces everything first."""
-    preset: Literal["none", "original"] | None = None
+    preset: Literal["none"] | None = None
     paid_only: bool | None = None
     off_campus: bool | None = None
     min_stipend_engineering: int | None = Field(None, ge=0, le=10_000_000)
@@ -269,7 +269,7 @@ def card(it: dict) -> dict:
     return {k: it.get(k) for k in ("id", "title", "company", "url", "source", "source_host", "source_type",
                                    "status", "pay_monthly_inr", "deadline", "location_summary", "is_demo",
                                    "matched_keywords", "snippet")} | {
-        "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
+        "pay_text": jobindex.pay_text(f["pay"]), "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
         "fit": it.get("fit"), "gone_at": it.get("gone_at"),
         "published_at": f.get("published_at"), "opens_at": f.get("opens_at"),
         "countries": filters.countries_of(f), "places": f["location"].get("places") or [],
@@ -290,7 +290,7 @@ def locations():
 def get_filters():
     p = engine.prefs_of(store)
     return {"filters": p, "active": filters.active_count(p), "defaults": filters.DEFAULTS,
-            "original": filters.ORIGINAL_RULES, "resume": bool(store.get_setting("resume"))}
+            "resume": bool(store.get_setting("resume"))}
 
 
 @app.put("/api/filters")
@@ -298,7 +298,7 @@ async def put_filters(body: FiltersIn):
     """Save your filters and re-check every stored listing against them."""
     sent = body.model_dump(exclude_unset=True)
     preset = sent.pop("preset", None)
-    base = {"none": filters.DEFAULTS, "original": filters.ORIGINAL_RULES}.get(preset, engine.prefs_of(store))
+    base = filters.DEFAULTS if preset == "none" else engine.prefs_of(store)
     new = filters.merge(base | {k: v for k, v in sent.items() if v is not None})
     store.set_setting("filters", new)
     n = await run_in_threadpool(engine.reevaluate_all, store)
@@ -698,8 +698,7 @@ def status():
     c = live_config(store)
     return {"hosted": config.HOSTED, "accounts": config.ACCOUNTS, "admin_enabled": analytics.enabled(),
             "resume_vision": bool(config.RESUME_VISION_MODEL and llm.enabled()), "free_sources": list(FREE_SOURCES), "searxng": bool(config.SEARXNG_URL), "demo_mode": c["demo"], "boards": c["boards"], "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY), "llm_model": llm.model(),
-            "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE, "reference_count": len(POSTINGS),
-            "floors": {"engineering": config.FLOOR_ENGINEERING, "research": config.FLOOR_RESEARCH}}
+            "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE, "reference_count": len(POSTINGS)}
 
 
 @app.put("/api/settings")
@@ -723,7 +722,12 @@ def query_catalog():
 
 
 @app.post("/api/expand")
-def do_expand(body: SearchIn):
+def do_expand(body: SearchIn, request: Request):
+    if config.HOSTED and body.use_llm:
+        try:
+            accounts.identity(request.headers.get("authorization"))
+        except HTTPException:
+            body.use_llm = False
     return expand.expand(body.query, body.use_llm)
 
 
@@ -752,6 +756,11 @@ def do_search(body: SearchIn, request: Request):
     retrieval fused by RRF, then your filters. No job source is contacted during a search."""
     if limit := observe.limited("preview" if body.preview else "search", request):
         return limit
+    if body.use_llm and config.HOSTED:
+        try:
+            accounts.identity(request.headers.get("authorization"))
+        except HTTPException:
+            body.use_llm = False
     profile = _profile(request)
     if body.reference_only:                       # the labelled reference list, only when asked for
         return _reference_list(body)
@@ -794,6 +803,8 @@ class ChatIn(BaseModel):
 
 @app.post("/api/chat")
 def do_chat(body: ChatIn, request: Request):
+    if config.HOSTED:
+        accounts.identity(request.headers.get("authorization"))
     if limit := observe.limited("search", request):
         return limit
     msgs = [{"role": m.get("role") if m.get("role") in ("user", "assistant") else "user",
@@ -823,7 +834,7 @@ def _cron_allowed(request: Request):
 
 @app.post("/api/cron/refresh")
 def cron_refresh(request: Request):
-    """Called every 6 hours by the scheduler (GitHub Actions) with Authorization: Bearer CRON_SECRET."""
+    """Called hourly by the scheduler (GitHub Actions) with Authorization: Bearer CRON_SECRET."""
     _cron_allowed(request)
     return jobindex.refresh(embed_limit=int(os.getenv("EMBED_PER_RUN", "60")))
 
@@ -866,7 +877,7 @@ def listing(lid: int):
         raise HTTPException(404, "Not found")
     ov = store.overrides(it["canonical_url"])
     a = store.application_for_listing(lid)
-    return it | {"overrides": ov, "facts": rules.apply_overrides(it["facts"], ov),
+    return it | {"pay_text": jobindex.pay_text(it["facts"]["pay"]), "overrides": ov, "facts": rules.apply_overrides(it["facts"], ov),
                  "application": tracker.with_flags(a) if a else None}
 
 

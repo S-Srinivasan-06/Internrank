@@ -66,8 +66,6 @@ def save_brave_key(key: str) -> None:
     BRAVE_API_KEY = key
 
 # Stipend floors in INR per month (guaranteed cash, not the top of an "up to" range).
-FLOOR_ENGINEERING = 40_000
-FLOOR_RESEARCH = 20_000
 
 # Approximate INR per unit of foreign currency, used only to compare stipends with the floors.
 # Edit these if rates move; they are not live rates.

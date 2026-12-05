@@ -9,7 +9,7 @@ Two kinds:
   companies, words, fit score, already applied.
 
 Preferences are saved in the local database (settings "filters"), so search, the Inbox, saved searches and agent
-ingest all use the same ones. ORIGINAL_RULES is the old fixed rule set, available as a one-click preset.
+ingest all use the same ones.
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import re
 from . import places
 from datetime import date, timedelta
 
-from . import config
 from .facts import next_summer
 
 DEFAULTS: dict = {
@@ -48,10 +47,6 @@ DEFAULTS: dict = {
     "hide_removed": True,          # postings their board no longer lists (filled or taken down)
     "sort": "relevance",           # relevance | stipend | deadline | newest | duration | opening | fit
 }
-ORIGINAL_RULES = DEFAULTS | {
-    "paid_only": True, "off_campus": True, "min_stipend_engineering": config.FLOOR_ENGINEERING,
-    "min_stipend_research": config.FLOOR_RESEARCH, "remote_india": True, "summer_year": next_summer(),
-    "visa_if_overseas": True, "open_only": True, "my_batch": True}
 SOURCE_TYPES = ("direct", "ats", "university", "aggregator")
 SORTS = ("relevance", "stipend", "deadline", "newest", "duration", "opening", "fit")
 

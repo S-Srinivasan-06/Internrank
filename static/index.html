@@ -39,18 +39,20 @@
   <section id="view-search">
     <div class="hero">
       <h1>Find your next <mark>role.</mark></h1>
-      <span id="ai-search-label" class="ai-search-label" hidden>AI-assisted search</span>
       <form id="search-form" class="searchbar" autocomplete="off">
         <svg class="search-ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
         <button class="btn btn-primary" type="submit">Search</button>
-        <button class="btn" type="button" id="ask-btn" title="Ask a question; the answer cites postings">Ask</button>
+        <button class="btn" type="button" hidden id="ask-btn" title="Ask a question; the answer cites postings">Ask</button>
       </form>
-      <details class="fine"><summary>Browse 100 starter searches</summary>
+      <details class="fine"><summary>Browse suggested searches</summary>
         <label for="starter-query">Suggested search</label>
         <select id="starter-query"><option value="">Choose a role</option></select>
       </details>
-      <button id="reference-search" class="btn btn-sm" type="button">Browse reference leads</button>
+      <details hidden id="ask-help" class="fine"><summary>What can I ask?</summary>
+        <p>Type a question above, then choose Ask. Try “Which marketing internships mention paid leave?” or “Which research roles state a deadline?” Answers link to the postings used.</p>
+      </details>
+      <button id="reference-search" class="btn btn-sm" type="button">Browse all postings</button>
       <p id="browse-note" class="fine" hidden>Showing available internships with your filters.</p>
       <p id="demo-banner" class="demo-note" hidden>Showing labelled demo listings. Switch Demo off to search live sources.</p>
       <div id="ask-box" class="panel ask-box" hidden aria-live="polite"></div>
@@ -74,11 +76,9 @@
           <div class="f-head">
             <h2>Filters <span id="f-count" class="count">0</span></h2>
             <span class="f-actions">
-              <button type="button" class="link-btn" id="f-original" title="Paid only, open to off-campus students, Engineering at least ₹40,000/mo and Research ₹20,000/mo, remote roles must allow India, next summer start, visa support if abroad, still open, your graduation year">Eligibility preset</button>
               <button type="button" class="link-btn" id="f-clear">Clear all</button>
             </span>
           </div>
-          <p class="fine f-preset-note">Eligibility preset: paid, off-campus, Engineering ≥ ₹40,000/mo, Research ≥ ₹20,000/mo, remote open to India, next summer, visa if abroad, still open.</p>
 
           <details class="f-group" open><summary>Role and place</summary>
             <div class="field"><span class="field-label">Work mode <span class="muted">none = any</span></span>
@@ -101,7 +101,7 @@
               <p class="fine">A city narrows only its own country. Remote roles open to a chosen country are included.</p></div>
           </details>
 
-          <details class="f-group" open><summary>Pay</summary>
+          <details class="f-group" ><summary>Pay</summary>
             <label class="switch"><input type="checkbox" data-f="paid_only"><span class="track"></span><span>Paid only</span></label>
             <label class="switch"><input type="checkbox" data-f="pay_stated_only"><span class="track"></span><span>Pay must be stated</span></label>
             <div class="f-nums">
@@ -111,7 +111,7 @@
             <p class="fine" id="fx-note"></p>
           </details>
 
-          <details class="f-group" open><summary>Eligibility</summary>
+          <details class="f-group" ><summary>Eligibility</summary>
             <label class="switch"><input type="checkbox" data-f="off_campus"><span class="track"></span><span>Open to off-campus students</span></label>
             <label class="switch"><input type="checkbox" data-f="remote_india"><span class="track"></span><span>Remote roles must allow India</span></label>
             <label class="field" title="In-person roles must start in the summer of the year you pick"><span class="field-label">Summer start year (in person)</span>
@@ -129,7 +129,7 @@
               <select data-f="duration_months" data-num><option value="0">Any</option><option value="2">2 months</option>
               <option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
           </details>
-          <details class="f-group" open><summary>Timing</summary>
+          <details class="f-group" ><summary>Timing</summary>
             <div class="f-quick" role="group" aria-label="Timing shortcuts">
               <button type="button" class="chip" data-quick="opening" data-value="opened" aria-pressed="false">Open now</button>
               <button type="button" class="chip" data-quick="opens_within_days" data-value="30" aria-pressed="false">Opens in 30 days</button>
@@ -202,6 +202,11 @@
           <div class="seg" role="group" aria-label="View by">
             <label><input type="radio" name="viewby" value="postings" checked><span>Postings</span></label>
             <label><input type="radio" name="viewby" value="companies"><span>Companies</span></label>
+          </div>
+          <div id="availability" role="group" aria-label="Application window">
+            <button class="chip" data-stage="live" aria-pressed="false">Live applications</button>
+            <button class="chip" data-stage="future" aria-pressed="false">About to open</button>
+            <button class="chip" data-stage="closed" aria-pressed="false">Closed applications</button>
           </div>
           <select id="co-sort" aria-label="Sort companies" hidden>
             <option value="count">Most matching postings</option><option value="deadline">Nearest posting deadline</option>

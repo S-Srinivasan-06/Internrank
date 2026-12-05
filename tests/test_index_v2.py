@@ -153,3 +153,18 @@ def test_a_rolling_feed_dropping_a_posting_does_not_mark_it_taken_down(monkeypat
     st = jobindex.store()
     st.db.execute("UPDATE job_index SET first_seen='2020-01-01T00:00:00+00:00'"); st.db.commit()
     assert build(monkeypatch, tmp_path, [("Arbeitnow", lambda: [])])["taken_down"] == 1      # old by now
+
+
+
+def test_application_windows_and_original_pay():
+    today = date(2026, 12, 5)
+    future = {"facts": {"opens_at": "2026-12-06", "reference_lead": True}}
+    unknown = {"facts": {"reference_lead": True}}
+    closed = {"facts": {"opening": {"open": False}}}
+    assert jobindex.in_window(future, "future", today)
+    assert not jobindex.in_window(future, "live", today)
+    assert jobindex.in_window(unknown, None, today)
+    assert not jobindex.in_window(unknown, "live", today)
+    assert jobindex.in_window(closed, "closed", today)
+    assert jobindex.in_window({"deadline": "2026-12-05"}, "live", today)
+    assert jobindex.posting_pay({"pay_text": "USD 42/hour", "pay_monthly_inr": 500000}) == "USD 42/hour"

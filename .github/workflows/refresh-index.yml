@@ -1,10 +1,10 @@
-# Rebuilds the shared job list every 6 hours, then fills in embeddings a minute apart (the free embedding tier
+# Rebuilds the shared job list hourly, then fills in embeddings a minute apart (the free embedding tier
 # allows 100 texts and 30K tokens a minute, 1000 texts a day). Needs the repository secret CRON_SECRET, with the
 # same value as CRON_SECRET in Vercel (Settings > Secrets and variables > Actions).
 name: Refresh job index
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch: {}
 permissions: {}
 concurrency:

@@ -4,6 +4,7 @@ from datetime import date, datetime
 import httpx
 import pytest
 
+from eval.eligibility_fixture import BENCHMARK_FILTERS
 from app import config, engine, expand, facts, filters, rules, scheduler
 from app.canon import canonical_url
 from app.providers import BraveProvider, DemoProvider
@@ -15,7 +16,7 @@ FIX = {f["id"]: f for f in json.load(open("app/fixtures/listings.json", encoding
 
 def status_of(fid):
     f = FIX[fid]
-    return rules.evaluate(facts.extract(f["title"], f["text"], TODAY))
+    return rules.evaluate(facts.extract(f["title"], f["text"], TODAY), prefs=BENCHMARK_FILTERS)
 
 
 def fails(fid):
@@ -24,7 +25,7 @@ def fails(fid):
 
 def ruled(st: Store) -> Store:
     """These tests check the rule outcomes, so they turn on the 'original rules' filter preset."""
-    st.set_setting("filters", filters.ORIGINAL_RULES)
+    st.set_setting("filters", BENCHMARK_FILTERS)
     return st
 
 
