@@ -687,8 +687,9 @@ def understand(query: str, use_llm: bool, include_jobs: bool):
     if entry:
         u, vec = entry.get("understanding"), unpack(entry.get("embedding"))
         # read by the rules (model busy)? ask the model again, but at most every 30 minutes, not on every search
+        # (a reading made for a signed-out search never asked the model, so it doesn't count as a recent try)
         need_exp = not u or (use_llm and u.get("source") != "llm" and llm.enabled()
-                             and age_seconds(u.get("tried_at") or entry.get("created_at") or 0) >= 1800)
+                             and (u.get("untried") or age_seconds(u.get("tried_at") or entry.get("created_at") or 0) >= 1800))
         need_vec = vec is None and llm.enabled()
         timings = {}
         if need_exp or need_vec:
@@ -702,6 +703,8 @@ def understand(query: str, use_llm: bool, include_jobs: bool):
         return u, (None if vec is None else list(vec)), timings, {"key": key, "entry": entry, "how": "exact",
                                                                     "changed": need_exp or need_vec}
     exp, vec, timings = _understand_and_embed(query, use_llm, similar_ok=use_llm)
+    if not use_llm:
+        exp = exp | {"untried": True}
     return exp, vec, timings, {"key": key, "entry": None, "how": "similar" if exp.get("similar_to") else "new",
                                "changed": True}
 
@@ -715,8 +718,11 @@ def remember(query: str, info: dict, exp: dict, vec, hits: list, rechecked: bool
     if exp.get("source") not in ("llm",) and vec is None:
         return                                   # nothing worth sharing: the rules are instant anyway
     now = now_iso()
+    kept = old.get("understanding") or {}
+    if kept.get("source") == "llm" and exp.get("source") != "llm":      # never replace the model's reading with rules
+        exp = kept
     row = {"key": info["key"], "query": query[:300],
-           "understanding": {k: exp.get(k) for k in ("keywords", "source", "model", "llm_filters", "similar_to", "tried_at") if exp.get(k)},
+           "understanding": {k: exp.get(k) for k in ("keywords", "source", "model", "llm_filters", "similar_to", "tried_at", "untried") if exp.get(k)},
            "embedding": pack(vec) if vec is not None else old.get("embedding"),
            "job_ids": [c["id"] for c, _ in hits[:CACHE_IDS]],
            "created_at": old.get("created_at") or now,

@@ -53,7 +53,7 @@ Enable the password-protected admin dashboard and connect Prometheus and Grafana
 
 ## Filters (you choose; none are on by default)
 
-Every listing still gets the checks below, shown on its page with the evidence. **Which of them hide a listing is up to you**: the Filters panel turns each one on or off, plus many plain filters. Filters are saved in the local database, so search, the Inbox, saved searches and agent ingest all use the same ones. **My original rules** restores the old fixed set in one click; **Clear** turns everything off.
+Every listing still gets the checks below, shown on its page with the evidence. **Which of them hide a listing is up to you**: the Filters panel turns each one on or off, plus many plain filters. Filters are saved in the local database, so search, the Inbox, saved searches and agent ingest all use the same ones. **Clear all** turns everything off.
 
 - **Rule filters:** paid only, pay must be stated, minimum stipend (engineering and research set separately), off-campus, remote roles must allow India, in person starts summer 2027, visa support when abroad, still open, my graduation year (needs a résumé).
 - **Plain filters:** work mode (remote / on-site / hybrid), role (engineering / research), India or abroad, closes within N days, hide postings with no deadline, first seen within N days, source type, only or skip these companies, title must contain, skip postings that mention given words, résumé fit at least N, hide what I applied to.
@@ -65,7 +65,7 @@ The checks:
 | Check | Pass | Fail | Unknown → To verify (when its filter is on) |
 |---|---|---|---|
 | Paid, off-campus | stipend stated | "unpaid", on-campus only | |
-| Stipend minimum | guaranteed ≥ your minimum (original rules: ₹40,000/month engineering, ₹20,000 research) | below it, or an "up to" ceiling below it | no amount, or only "up to" |
+| Stipend minimum | guaranteed ≥ your minimum (set separately for engineering and research) | below it, or an "up to" ceiling below it | no amount, or only "up to" |
 | Remote | open to India or worldwide | restricted to other countries | countries not stated |
 | In person / hybrid | summer 2027 | other start dates | start not stated |
 | Overseas in person | visa or work-permit support | no sponsorship | not stated |

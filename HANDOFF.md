@@ -340,3 +340,4 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - Codex: integrated reference seeds into hourly index refresh, updated default browse, availability controls, pay and Ask behavior.
 
 - Codex: Removed the personal eligibility preset from the filter form, API and default rule evaluation.
+- 2026-12-05 Claude Code: reviewed Codex's edits. Fixed: the local app had lost Ask and AI search (no accounts means never signed in); a signed-out search made signed-in users wait 30 minutes for the AI reading and could overwrite it in the shared cache. Open: the hourly refresh may exceed free-plan data and embedding limits.

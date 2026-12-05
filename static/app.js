@@ -384,7 +384,7 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
   $("#list").innerHTML = skeletonRows(4);
   $("#list").setAttribute("aria-busy", "true");
   try {
-    const res = await api("/api/search", { method: "POST", body: { query: referenceOnly ? "" : q, keywords, use_llm: !!accessToken, filters: { ...filters(), availability: state.stage }, ignore_intent: ignoreIntent, reference_only: false, snapshot: true } });
+    const res = await api("/api/search", { method: "POST", body: { query: referenceOnly ? "" : q, keywords, use_llm: aiAllowed(), filters: { ...filters(), availability: state.stage }, ignore_intent: ignoreIntent, reference_only: false, snapshot: true } });
     if (token !== accessToken || requestId !== searchRequest) return;
     state.page = 1;
     state.keywords = res.keywords; state.source = res.expansion_source;
@@ -882,7 +882,7 @@ async function preview() {
   const reference = state.view === "reference";
   if (!reference && !state.query) { button.textContent = "Apply filters"; return; }
   try {
-    const r = await api("/api/search", { method: "POST", body: { query: reference ? "" : state.query, use_llm: !!accessToken,
+    const r = await api("/api/search", { method: "POST", body: { query: reference ? "" : state.query, use_llm: aiAllowed(),
       keywords: reference || state.source !== "edited" ? undefined : state.keywords, filters: { ...state.draft, availability: state.stage }, snapshot: true, preview: true } });
     if (id !== previewRequest || !state.draft) return;
     state.draftFacets = r.facets; state.draftTotals = r.totals; renderLocations();
@@ -1024,9 +1024,11 @@ $("#resume-out").addEventListener("click", e => {
   if (del) editSkills({ remove: [del.dataset.skill] });
   if (pick) editSkills({ add: [pick.dataset.skill] });
 });
+// the public site asks for sign-in before using the model; the app on your own computer has no accounts
+const aiAllowed = () => !state.status?.hosted || !!accessToken;
 function syncAccountButtons() {
-  $("#ask-btn").hidden = $("#ask-help").hidden = !accessToken;
-  if (!accessToken) { chatLog.length = 0; $("#ask-box").hidden = true; }
+  $("#ask-btn").hidden = $("#ask-help").hidden = !aiAllowed();
+  if (!aiAllowed()) { chatLog.length = 0; $("#ask-box").hidden = true; }
   const allowed = state.status.accounts ? !!accessToken : !state.status.hosted;
   $("#open-login").hidden = !state.status.accounts || allowed;
   $("#open-resume").hidden = $("#open-profile").hidden = !allowed;

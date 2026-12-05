@@ -157,3 +157,17 @@ def test_a_rules_reading_retries_the_model_at_most_every_30_minutes(idx, monkeyp
     assert calls["understand"] == 1
     jobindex.search("backend intern", {})                     # just tried: no second model call
     assert calls["understand"] == 1
+
+
+def test_a_signed_out_search_neither_blocks_nor_overwrites_the_models_reading(idx):
+    calls, _ = idx
+    jobindex.search("backend intern", {}, use_llm=False)          # signed out: read by the rules
+    assert calls["understand"] == 0
+    jobindex.search("backend intern", {}, use_llm=True)           # signed in right after: the model is asked at once
+    assert calls["understand"] == 1
+    st, key = jobindex.store(), jobindex.cache_key("backend intern", False)
+    assert st.cache_get(key)["understanding"]["source"] == "llm"
+    st.db.execute("UPDATE query_cache SET checked_at='2020-01-01T00:00:00+00:00'"); st.db.commit()
+    jobindex._mem.clear()
+    jobindex.search("backend intern", {}, use_llm=False)          # signed out, 12 h later: re-check rewrites the row
+    assert st.cache_get(key)["understanding"]["source"] == "llm"

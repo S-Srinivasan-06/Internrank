@@ -6,7 +6,7 @@
 
 ## 2. Why evaluate rules before ranking, and how do you evaluate rejection precision?
 
-Checks produce pass, fail or unknown evidence. Only active filters can remove a listing, and BM25 runs on survivors. That keeps a high keyword score from hiding an active eligibility failure. The fixture eval with **My original rules** measured **21/32** relevant top-five hits with literal terms, **31/32** with synonyms and **0** top-five eligibility violations. For rejection precision, label a sample of rejected and unknown postings per rule, verify the quoted evidence, and report true rejections / all reviewed rejections. Correction flags reveal recurring extraction failures. The fixture eval does not estimate live rejection precision. [app/rules.py](../app/rules.py) · [app/engine.py](../app/engine.py) · [eval/run_eval.py](../eval/run_eval.py) · [app/main.py](../app/main.py)
+Checks produce pass, fail or unknown evidence. Only active filters can remove a listing, and BM25 runs on survivors. That keeps a high keyword score from hiding an active eligibility failure. The fixture eval with its explicit benchmark filters measured **20/32** relevant top-five hits with literal terms, **31/32** with synonyms and **0** top-five eligibility violations. For rejection precision, label a sample of rejected and unknown postings per rule, verify the quoted evidence, and report true rejections / all reviewed rejections. Correction flags reveal recurring extraction failures. The fixture eval does not estimate live rejection precision. [app/rules.py](../app/rules.py) · [app/engine.py](../app/engine.py) · [eval/run_eval.py](../eval/run_eval.py) · [app/main.py](../app/main.py)
 
 ## 3. How would you ingest 10,000 postings per minute from many agents?
 
