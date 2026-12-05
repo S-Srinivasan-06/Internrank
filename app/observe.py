@@ -131,7 +131,7 @@ class TokenBucket:
 
 LIMITS = {
     "ingest": TokenBucket(capacity=10, per_minute=30),
-    "search": TokenBucket(capacity=5, per_minute=12),
+    "search": TokenBucket(capacity=10, per_minute=24),   # filter and sort changes re-run the search (cached: cheap)
     "login": TokenBucket(capacity=5, per_minute=2),
     "signup": TokenBucket(capacity=2, per_minute=0.5),
 }
