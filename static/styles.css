@@ -647,7 +647,6 @@ a.src{font-size:11.5px;color:var(--char-3)}
   body.ai-open.ai-tight .top-title{display:none}
   body.ai-open.ai-tight .topbar-inner{height:auto;min-height:58px;padding-top:6px;padding-bottom:6px}
   body.ai-open.ai-tight .top-actions{flex-wrap:wrap;justify-content:flex-end;gap:2px 6px;min-width:0}
-  body.ai-open.ai-tight .switcher{flex-wrap:wrap}
   body.ai-open.ai-tight .tabs{overflow-x:auto;scrollbar-width:none}
   body.ai-open.ai-tight .tab{white-space:nowrap}
 }
@@ -686,3 +685,12 @@ a.src{font-size:11.5px;color:var(--char-3)}
 /* the top bar stays put: no rubber-band pull on the page, and it always sits above the filter rail */
 html,body{overscroll-behavior-y:none}
 .topbar{z-index:20}
+/* with the assistant open: no second "Ask AI", and the switches stay on one line, scrolling sideways if they must */
+body.ai-open .ask-ai{display:none}
+@media(min-width:861px){
+  body.ai-open.ai-tight .results-bar{float:none;margin:0 0 10px;display:flex}
+  body.ai-open.ai-tight .view-by{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  body.ai-open.ai-tight .view-by::-webkit-scrollbar{display:none}
+  body.ai-open.ai-tight .switcher{flex:none;flex-wrap:nowrap}
+  body.ai-open.ai-tight .switcher span{padding:6px 11px}
+}

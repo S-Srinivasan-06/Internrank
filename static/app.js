@@ -987,6 +987,7 @@ function syncPanel() {
 }
 function setPanel(hidden) {
   panelHidden = hidden; localStorage.setItem("ir.fhidden", hidden ? "1" : ""); syncPanel();
+  if (!$("#ai-panel").hidden) setAiWidth($("#ai-panel").offsetWidth);      // more or less room beside the assistant
   $(hidden ? "#f-toggle" : "#f-hide").focus({ preventScroll: true });
 }
 matchMedia("(max-width:860px)").addEventListener("change", syncPanel);
@@ -1516,7 +1517,8 @@ const AI_MIN = 320, aiMax = () => Math.max(AI_MIN, Math.round(innerWidth * 0.7))
 function setAiWidth(px, save = false) {
   const w = Math.min(aiMax(), Math.max(AI_MIN, Math.round(px)));
   document.documentElement.style.setProperty("--ai-w", w + "px");
-  document.body.classList.toggle("ai-tight", innerWidth - w < 1000);      // little room left beside it: compact the page
+  const rail = narrow() || panelHidden ? 0 : 276;
+  document.body.classList.toggle("ai-tight", innerWidth - w - rail < 820);      // little room left beside it: compact the page
   $("#ai-grip").setAttribute("aria-valuenow", String(w));
   if (save) localStorage.setItem("ir.aiw", String(w / innerWidth));
 }
@@ -1570,15 +1572,28 @@ function planSummary(p) {
   if (p.sort) bits.push(`sorted by ${SORT_WORDS[p.sort] || p.sort}`);
   return bits;
 }
-async function applyPlan(p) {
-  const changes = { ...(p.clear_filters ? { preset: "none" } : {}), ...(p.filters || {}) };
+const found = () => (state.results.totals?.match ?? state.results.match.length) + (state.results.totals?.needs_verification ?? state.results.needs_verification.length);
+async function runPlan(p, fresh) {
+  const changes = { ...(fresh ? { preset: "none" } : {}), ...(p.filters || {}) };
   if (p.sort) changes.sort = p.sort;
-  if (p.clear_filters) setStage(null);
+  if (fresh) setStage(null);
   $("#q").value = p.query || "";
   if (Object.keys(changes).length) await saveFilters(changes, true);
   if (p.query) await runSearch(); else await runSearch(null, true, true);
+}
+// returns the filters the student had set that were dropped to find anything, if any were
+async function applyPlan(p) {
+  const before = (state.chipList || []).map(c => c.label).concat(state.stage ? [{ live: "Live", future: "About to open", closed: "Closed" }[state.stage]] : []);
+  await runPlan(p, p.clear_filters);
+  let dropped = [];
+  if (!found() && !p.clear_filters && before.length) {
+    await runPlan(p, true);
+    const now = new Set((state.chipList || []).map(c => c.label));
+    if (found()) dropped = before.filter(b => !now.has(b));
+  }
   state.tab = state.results.match.length || !state.results.needs_verification.length ? "match" : "needs_verification";
   render();
+  return dropped;
 }
 $("#ai-form").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1590,7 +1605,8 @@ $("#ai-form").addEventListener("submit", async e => {
     const p = await api("/api/assistant", { method: "POST", body: { messages: ai.log.slice(-10).map(m => ({ role: m.role, content: m.content })), filters: state.filters || {} } });
     let html = `<p>${esc(p.reply)}</p>`;
     if (p.search) {
-      await applyPlan(p);
+      const dropped = await applyPlan(p);
+      if (dropped.length) html += `<p class="ai-did">Nothing matched with your earlier filters (${esc(dropped.join(", "))}), so I cleared them.</p>`;
       const t = state.results.totals || {}, top = state.results[state.tab].slice(0, 3);
       const did = planSummary(p);
       html += `<p class="ai-did">${p.query ? `Searched <b>${esc(p.query)}</b>` : "Showing all postings"}${did.length ? " · " + esc(did.join(" · ")) : ""}</p>
