@@ -148,3 +148,12 @@ def test_a_rolling_feed_posting_is_not_deleted_while_young(idx, monkeypatch):
     st.db.commit()
     monkeypatch.setattr(jobindex, "_sources", lambda boards, client: [("Arbeitnow", lambda: [])])
     assert jobindex.refresh(boards=[], embed_limit=0)["deleted"] == 0       # scrolled off a "newest 300" feed
+
+
+def test_a_rules_reading_retries_the_model_at_most_every_30_minutes(idx, monkeypatch):
+    calls, _ = idx
+    monkeypatch.setattr(expand, "llm_understand", lambda q, client=None: calls.__setitem__("understand", calls["understand"] + 1))
+    jobindex.search("backend intern", {})                     # model busy: read by the rules, cached with the vector
+    assert calls["understand"] == 1
+    jobindex.search("backend intern", {})                     # just tried: no second model call
+    assert calls["understand"] == 1

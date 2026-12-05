@@ -650,13 +650,15 @@ def understand(query: str, use_llm: bool, include_jobs: bool):
         entry = store().cache_get(key)
     if entry:
         u, vec = entry.get("understanding"), unpack(entry.get("embedding"))
-        need_exp = not u or (use_llm and u.get("source") != "llm" and llm.enabled())
+        # read by the rules (model busy)? ask the model again, but at most every 30 minutes, not on every search
+        need_exp = not u or (use_llm and u.get("source") != "llm" and llm.enabled()
+                             and age_seconds(u.get("tried_at") or entry.get("created_at") or 0) >= 1800)
         need_vec = vec is None and llm.enabled()
         timings = {}
         if need_exp or need_vec:
             exp2, vec2, timings = _understand_and_embed(query, use_llm, need_exp, need_vec)
             if need_exp and exp2:
-                u = exp2
+                u = exp2 if exp2.get("source") == "llm" or not u else u | {"tried_at": now_iso()}
             if need_vec and vec2 is not None:
                 vec = np.asarray(vec2, dtype=np.float32)
         if not use_llm and u and u.get("source") == "llm":
@@ -678,7 +680,7 @@ def remember(query: str, info: dict, exp: dict, vec, hits: list, rechecked: bool
         return                                   # nothing worth sharing: the rules are instant anyway
     now = now_iso()
     row = {"key": info["key"], "query": query[:300],
-           "understanding": {k: exp.get(k) for k in ("keywords", "source", "model", "llm_filters", "similar_to") if exp.get(k)},
+           "understanding": {k: exp.get(k) for k in ("keywords", "source", "model", "llm_filters", "similar_to", "tried_at") if exp.get(k)},
            "embedding": pack(vec) if vec is not None else old.get("embedding"),
            "job_ids": [c["id"] for c, _ in hits[:CACHE_IDS]],
            "created_at": old.get("created_at") or now,
