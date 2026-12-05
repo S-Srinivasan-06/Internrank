@@ -107,7 +107,7 @@ def test_remote_worldwide_passes():
 
 
 def test_in_person_must_be_summer_2027():
-    assert "Summer 2027" in fails("f13")                  # Bengaluru, starts Jan 2027
+    assert "Summer start" in fails("f13")                  # Bengaluru, starts Jan 2027
     assert status_of("f14")["status"] == "match"          # Bengaluru, summer 2027
 
 

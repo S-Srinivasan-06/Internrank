@@ -75,7 +75,7 @@
           <div class="f-head">
             <h2>Filters <span id="f-count" class="count">0</span></h2>
             <span class="f-actions">
-              <button type="button" class="link-btn" id="f-original" title="Paid, off-campus, ₹40k/₹20k minimums, remote open to India, summer 2027, visa, still open, your batch">My original rules</button>
+              <button type="button" class="link-btn" id="f-original" title="Paid, off-campus, ₹40k/₹20k minimums, remote open to India, next summer, visa, still open, your batch">My original rules</button>
               <button type="button" class="link-btn" id="f-clear">Clear</button>
             </span>
           </div>
@@ -121,7 +121,8 @@
           <details class="f-group" open><summary>Eligibility</summary>
             <label class="switch"><input type="checkbox" data-f="off_campus"><span class="track"></span><span>Open to off-campus students</span></label>
             <label class="switch"><input type="checkbox" data-f="remote_india"><span class="track"></span><span>Remote roles must allow India</span></label>
-            <label class="switch"><input type="checkbox" data-f="summer_2027"><span class="track"></span><span>In person: starts summer 2027</span></label>
+            <label class="field" title="In-person roles must start in the summer of the year you pick"><span class="field-label">Summer start year (in person)</span>
+              <select data-f="summer_year" data-num id="f-summer"><option value="0">Any year</option></select></label>
             <label class="switch"><input type="checkbox" data-f="visa_if_overseas"><span class="track"></span><span>Abroad: visa support stated</span></label>
             <label class="switch"><input type="checkbox" data-f="open_only"><span class="track"></span><span>Still open</span></label>
             <label class="switch" id="f-batch"><input type="checkbox" data-f="my_batch"><span class="track"></span><span>My graduation year</span></label>

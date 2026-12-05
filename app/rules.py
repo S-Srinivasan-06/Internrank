@@ -5,7 +5,7 @@ listing. Which checks decide the status is up to your filters (app/filters.py); 
   otherwise                  -> match
 evaluate(f) with no prefs keeps the original fixed rule set (every check active, the config floors).
 """
-from . import config
+from . import config, facts
 
 
 def _c(rule, result, detail, evidence=None):
@@ -15,7 +15,7 @@ def _c(rule, result, detail, evidence=None):
 # Answers you give in the detail view. Fact-level answers (stipend amount, work mode, country)
 # feed the rules; result-level answers settle one check. Both are labelled "Set by you".
 FACT_RULES = {"Stipend", "Work mode", "Location"}
-RESULT_RULES = {"Paid", "Off-campus", "Work from India", "Summer 2027", "Visa / work permit", "Open", "Eligible batch"}
+RESULT_RULES = {"Paid", "Off-campus", "Work from India", "Summer start", "Visa / work permit", "Open", "Eligible batch"}
 
 
 def apply_overrides(f: dict, ov: dict) -> dict:
@@ -78,10 +78,11 @@ def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None
         else:
             checks.append(_c("Work from India", "fail", f"Remote but restricted to {', '.join(allowed)}.", loc["evidence"]))
     elif mode in ("onsite", "hybrid"):
-        s = start["summer_2027"]
-        checks.append(_c("Summer 2027", {True: "pass", False: "fail", None: "unknown"}[s],
-                         {True: "Starts in summer 2027.", False: "In-person role that does not start in summer 2027.",
-                          None: "In-person role; start date not stated."}[s], start["evidence"]))
+        year = filters.merge(prefs).get("summer_year") or facts.next_summer()
+        s = facts.starts_summer(start, year)
+        checks.append(_c("Summer start", {True: "pass", False: "fail", None: "unknown"}[s],
+                         {True: f"Starts in summer {year}.", False: f"In-person role that does not start in summer {year}.",
+                          None: f"In-person role; start date not stated (you want summer {year})."}[s], start["evidence"]))
         if country and country != "IN":
             v = visa["support"]
             checks.append(_c("Visa / work permit", {True: "pass", False: "fail", None: "unknown"}[v],
@@ -91,6 +92,12 @@ def evaluate(f: dict, overrides: dict | None = None, profile: dict | None = None
             checks.append(_c("Location", "unknown", "In-person role; country not stated."))
     else:
         checks.append(_c("Work mode", "unknown", "Remote or in-person is not stated."))
+
+    # a posting that names a different summer is out, whatever its work mode
+    wanted = filters.merge(prefs)["summer_year"] if prefs is not None else 0
+    if wanted and mode not in ("onsite", "hybrid") and start.get("summer_years") and wanted not in start["summer_years"]:
+        named = ", ".join(map(str, start["summer_years"]))
+        checks.append(_c("Summer start", "fail", f"Posting is for summer {named}; you want summer {wanted}.", start["evidence"]))
 
     # 4. Still open
     o = opening["open"]

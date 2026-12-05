@@ -214,7 +214,7 @@ class FiltersIn(BaseModel):
     min_stipend_research: int | None = Field(None, ge=0, le=10_000_000)
     pay_stated_only: bool | None = None
     remote_india: bool | None = None
-    summer_2027: bool | None = None
+    summer_year: int | None = Field(None, ge=0, le=2100)
     visa_if_overseas: bool | None = None
     open_only: bool | None = None
     my_batch: bool | None = None

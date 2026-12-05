@@ -47,7 +47,7 @@ VERSION_CHECK_SECONDS = 20
 SEMANTIC_FLOOR = 0.50        # cosine below this never enters results on meaning alone (calibrated on live data)
 RRF_K = 60
 # embedding similarities of unrelated internships still sit near 0.7, so meaning alone counts only for the closest few
-SEM_TOP, SEM_GAP, TOP_BM25 = 40, 0.07, 25
+SEM_TOP, SEM_GAP, SEM_MIN, TOP_BM25 = 40, 0.07, 0.70, 25
 
 # Boards the shared index reads (checked live on 5 Dec 2026: each answered with at least one internship).
 INDEX_BOARDS = [
@@ -259,9 +259,10 @@ def build_row(lead: dict, today) -> dict:
             # board postings carry no flag: decide from the title or commitment, never assume
             "internship": bool(lead["internship"]) if "internship" in lead else bool(
                 INTERN_RE.search(lead["title"]) or INTERN_RE.search(lead.get("commitment") or ""))}
-    search_text = f"{lead['title']}\n{card['company']}\n{text[:1500]}"
-    return {"id": card["id"], "card": card, "search_text": search_text, "body": text[:20000],
-            "content_hash": hashlib.sha1(search_text.encode()).hexdigest()[:16]}
+    # keyword search reads most of the posting; the embedding (and so its hash) only the opening
+    head = f"{lead['title']}\n{card['company']}\n{text[:1500]}"
+    return {"id": card["id"], "card": card, "search_text": f"{lead['title']}\n{card['company']}\n{text[:6000]}",
+            "body": text[:20000], "content_hash": hashlib.sha1(head.encode()).hexdigest()[:16]}
 
 
 def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
@@ -319,6 +320,7 @@ class Index:
         self.version = None
         self.checked = 0.0
         self.cards: list[dict] = []
+        self.blobs: list[str] = []
         self.by_id: dict[str, dict] = {}
         self.matrix = None
         self.has_vec = None
@@ -352,16 +354,18 @@ class Index:
     def _load(self, rows, meta):
         fts = sqlite3.connect(":memory:", check_same_thread=False)
         fts.execute("CREATE VIRTUAL TABLE t USING fts5(title, company, body, tokenize='porter unicode61')")
-        cards, vecs, has = [], [], []
+        cards, vecs, has, blobs = [], [], [], []
         for i, r in enumerate(rows):
             c = r["card"] | {"first_seen": r.get("first_seen")}
             cards.append(c)
             title, company, body = (r["search_text"].split("\n", 2) + ["", ""])[:3]
+            blobs.append(r["search_text"].lower())
             fts.execute("INSERT INTO t(rowid, title, company, body) VALUES (?,?,?,?)", (i, title, company, body))
             v = unpack(r.get("embedding"))
             has.append(v is not None)
             vecs.append(v if v is not None else np.zeros(llm.EMBED_DIMS, dtype=np.float32))
         fts.commit()
+        self.blobs = blobs
         self.cards, self.by_id, self.fts, self.meta = cards, {c["id"]: c for c in cards}, fts, meta
         self.matrix = np.vstack(vecs) if vecs else np.zeros((0, llm.EMBED_DIMS), dtype=np.float32)
         self.has_vec = np.array(has, dtype=bool)
@@ -469,9 +473,11 @@ def retrieve(query: str, keywords: list[str], qvec, include_jobs: bool, limit=15
         c = INDEX.cards[i]
         w = why[i]
         in_title = any(expand.text_has(c["title"].lower(), tt) for tt in title_terms if tt)
-        # a hit needs real support: the title says it, the meaning is close, or it is a top keyword hit
-        if keywords and not (in_title or w.get("bm25_rank", 999) <= TOP_BM25
-                             or (w.get("semantic_rank", 999) <= SEM_TOP and w["semantic"] >= best_sim - SEM_GAP)):
+        # a hit needs real support: the title says it, the words are really there and rank high, or the meaning is
+        # clearly close. (The stemmer treats "physics" and "physical" as one word, so BM25 alone is not proof.)
+        literal = in_title or any(expand.text_has(INDEX.blobs[i], tt) for tt in title_terms if tt)
+        close = w.get("semantic_rank", 999) <= SEM_TOP and w["semantic"] >= max(best_sim - SEM_GAP, SEM_MIN)
+        if keywords and not (in_title or (literal and w.get("bm25_rank", 999) <= TOP_BM25) or close):
             continue
         if not include_jobs and not c.get("internship", True):
             continue

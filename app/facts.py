@@ -132,20 +132,44 @@ def parse_location(text: str) -> dict:
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 
 
+def next_summer(today: date | None = None) -> int:
+    """The coming summer: this year until the end of May, otherwise next year."""
+    today = today or date.today()
+    return today.year if today.month <= 5 else today.year + 1
+
+
+def year_options(today: date | None = None, ahead: int = 3) -> list[int]:
+    """Years a student can pick: the current year and the next three."""
+    year = (today or date.today()).year
+    return list(range(year, year + ahead + 1))
+
+
+SUMMER = re.compile(r"summer\s*(?:of\s*)?(20\d\d)|\b(20\d\d)\s+summer\b|summer\s+intern(?:ship)?\s*[-,(]*\s*(20\d\d)")
+
+
+def starts_summer(start: dict, year: int):
+    """True / False / None (not stated): does the posting start in the summer of `year`?"""
+    if "summer_years" not in start:                       # facts stored before years were general
+        return start.get("summer_2027") if year == 2027 else None
+    return None if start["summer_years"] is None else year in start["summer_years"]
+
+
 def parse_start(text: str) -> dict:
+    """summer_years: the summers the posting starts in, [] if it clearly starts some other time, None if not stated."""
     low = " ".join(text.split()).lower()
-    if re.search(r"summer\s*(of\s*)?2027", low):
-        return {"summer_2027": True, "evidence": _snip(text, r"summer\s*(of\s*)?2027")}
+    years = sorted({int(y) for m in SUMMER.finditer(low) for y in m.groups() if y})
+    if years:
+        return {"summer_years": years, "evidence": _snip(text, SUMMER.pattern)}
     m = re.search(r"(?:start|begin|from|joining|programme|program|internship)[^.]{0,40}?\b(\d{1,2}\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{4})", low)
     if m:
         mon, yr = MONTHS[m.group(2)], int(m.group(3))
-        return {"summer_2027": yr == 2027 and 5 <= mon <= 8, "evidence": m.group(0)}
-    m = re.search(r"summer\s*(of\s*)?(20\d\d)", low)
-    if m:
-        return {"summer_2027": False, "evidence": m.group(0)}
-    if re.search(r"immediate(ly)?|asap|start now", low):
-        return {"summer_2027": False, "evidence": _snip(text, r"immediate|asap|start now")}
-    return {"summer_2027": None, "evidence": None}
+        return {"summer_years": [yr] if 5 <= mon <= 8 else [], "evidence": m.group(0)}
+    other = re.search(r"\b(?:start(?:s|ing)?|begin(?:s|ning)?)\s+(?:in\s+)?(?:january|february|march|september|october|november|december)\b", low)
+    if other:
+        return {"summer_years": [], "evidence": other.group(0)}
+    if re.search(r"immediate(?:ly)?\s+(?:start|joiner|joining)|start\s+(?:immediately|asap)|asap|start now", low):
+        return {"summer_years": [], "evidence": _snip(text, r"immediate|asap|start now")}
+    return {"summer_years": None, "evidence": None}
 
 
 def parse_visa(text: str) -> dict:
@@ -240,7 +264,9 @@ def _posting_wide_period(text: str) -> str | None:
 
 def extract(title: str, text: str, today: date) -> dict:
     blob = f"{title}. {text}"
-    return {**listing_dates(text), "pay": parse_pay(blob), "location": parse_location(blob), "start": parse_start(blob),
+    # a summer named in the title is the role's own; years elsewhere in the body don't widen it
+    start = parse_start(title) if SUMMER.search(title.lower()) else parse_start(blob)
+    return {**listing_dates(text), "pay": parse_pay(blob), "location": parse_location(blob), "start": start,
             "visa": parse_visa(blob), "opening": parse_opening(blob, today),
             "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob)}
 

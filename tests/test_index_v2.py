@@ -114,3 +114,33 @@ def test_european_thousands_and_no_guessing_from_salary_range():
     text = "We are sharing the base salary range for this position.\nLocation based applicants \u20ac5.000 \u2014 \u20ac6.250 EUR\nGenerous annual leave."
     p = facts.extract("Machine Learning Intern", text, date(2026, 12, 5))["pay"]
     assert p["status"] == "unclear_period" and p["min"] == 5000          # not \u20ac5, and not guessed as yearly
+
+
+def test_quantum_is_not_quant():
+    from app import expand
+    kws = expand.local_expand("quantum physics")
+    assert not any("quantitative" in k or k.startswith("quant intern") for k in kws) and "physics intern" in kws
+    assert "quantitative research intern" in expand.local_expand("quant intern")
+    assert not expand.text_has("quantum computing lab", ["quant"]) and expand.text_has("a quant desk", ["quant"])
+
+
+def test_stemmer_lookalikes_are_not_matches(monkeypatch, tmp_path):
+    build(monkeypatch, tmp_path, [("Lever board: acme", lambda: [
+        lead(1, "Mechanical Design Co-Op", "Physical prototyping of hardware."),     # "physical" is not "physics"
+        lead(2, "Research Intern", "We study quantum error correction and physics.")])])
+    res = jobindex.search("quantum physics", {}, use_llm=False)
+    assert [r["title"] for r in res["results"]] == ["Research Intern"]
+
+
+def test_summer_start_year_is_general():
+    from app import rules
+    assert facts.year_options(date(2026, 12, 5)) == [2026, 2027, 2028, 2029]
+    assert facts.year_options(date(2030, 1, 1)) == [2030, 2031, 2032, 2033]
+    assert facts.next_summer(date(2026, 12, 5)) == 2027 and facts.next_summer(date(2028, 3, 1)) == 2028
+    f = facts.extract("2028 Summer Intern", "On-site in Pune, India. Stipend ₹60,000 per month.", date(2026, 12, 5))
+    assert f["start"]["summer_years"] == [2028]
+    def check(year):
+        ev = rules.evaluate(f, prefs=filters.DEFAULTS | {"summer_year": year})
+        return [c for c in ev["checks"] if c["rule"] == "Summer start"][0]["result"], ev["status"]
+    assert check(2028) == ("pass", "match") and check(2027) == ("fail", "rejected")
+    assert filters.merge({"summer_2027": True})["summer_year"] == facts.next_summer()      # old saved preference

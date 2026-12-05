@@ -35,7 +35,7 @@ const api = async (path, opts = {}) => {
 };
 const STOP = new Set("i want a an the for in on of to and with looking find me some any role roles job jobs position positions remote paid work working please that is are internships internship intern interns".split(" "));
 // Same rule as the server: every non-stopword term starts a word in the text; short ones must be whole words.
-const EXACT_TERMS = new Set(["ai", "ml", "cv", "nlp", "llm", "java", "go", "r"]);
+const EXACT_TERMS = new Set(["quant", "ai", "ml", "cv", "nlp", "llm", "java", "go", "r"]);
 const kwHit = (kw, blob) => { const t = (kw.toLowerCase().match(/[a-z0-9]+/g) || []).filter(x => !STOP.has(x));
   return t.length > 0 && t.every(x => new RegExp("\\b" + x + (EXACT_TERMS.has(x) ? "\\b" : "")).test(blob)); };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -245,7 +245,7 @@ const CHOICES = {
   "Paid": [["Paid", { result: "pass" }], ["Unpaid", { result: "fail" }]],
   "Off-campus": [["Open to me", { result: "pass" }], ["Campus only", { result: "fail" }]],
   "Work from India": [["India allowed", { result: "pass" }], ["Not allowed", { result: "fail" }]],
-  "Summer 2027": [["Starts summer 2027", { result: "pass" }], ["Different dates", { result: "fail" }]],
+  "Summer start": [["Starts that summer", { result: "pass" }], ["Different dates", { result: "fail" }]],
   "Visa / work permit": [["Supported", { result: "pass" }], ["Not supported", { result: "fail" }]],
   "Open": [["Still open", { result: "pass" }], ["Closed", { result: "fail" }]],
   "Eligible batch": [["I'm eligible", { result: "pass" }], ["Not eligible", { result: "fail" }]],
@@ -347,7 +347,8 @@ async function showDetail(id) {
     : f.pay.status === "upto_only" ? `Up to ${f.pay.currency} ${Number(f.pay.ceiling).toLocaleString()}`
     : "Not stated";
   const floor = (state.filters || {})[f.role_type === "research" ? "min_stipend_research" : "min_stipend_engineering"] || 0;
-  const start = f.start.summer_2027 === true ? "Summer 2027" : f.start.summer_2027 === false ? (f.start.evidence || "Not summer 2027") : "Not stated";
+  const years = f.start.summer_years;
+  const start = years && years.length ? "Summer " + years.join(", ") : years ? (f.start.evidence || "Not a summer start") : "Not stated";
   const statusLabel = { match: "Match", needs_verification: "Needs verification", rejected: "Rejected" }[j.status];
   const srcType = { direct: "Direct employer", ats: "Employer job board", university: "University or lab", aggregator: "Repost / aggregator" }[j.source_type];
   $("#view-search").hidden = true;
@@ -511,6 +512,8 @@ function route() {
 window.addEventListener("hashchange", route);
 
 // ---------- filters panel (saved on the server, so search, Inbox, saved searches and agents all use them)
+// summer start years: this year and the next three, worked out from today's date
+{ const y = new Date().getFullYear(); $("#f-summer").append(...[0, 1, 2, 3].map(n => new Option("Summer " + (y + n), y + n))); }
 function showFilters(r) {
   state.filterSettings = r;
   state.filters = r.filters;

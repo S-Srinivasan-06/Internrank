@@ -32,12 +32,13 @@ SYNONYMS = [
     (r"\bscam\b|\bfraud\b", ["fraud detection", "scam detection", "transaction risk"]),
     (r"research", ["research intern", "research fellowship", "research assistant"]),
     (r"\beeg\b|\becg\b|time.?series|biomedical|seizure", ["time series ML intern", "EEG intern", "biomedical signal intern"]),
-    (r"\bquant", ["quantitative research intern", "quant intern"]),
+    (r"\bquant(?:itative|s)?\b", ["quantitative research intern", "quant intern"]),     # not "quantum"
+    (r"\bquantum\b|\bphysics\b", ["quantum intern", "quantum computing intern", "physics intern"]),
     (r"data scien|analytics", ["data science intern", "machine learning intern"]),
     (r"full.?stack", ["full stack intern", "software engineering intern"]),
 ]
 MAX_KEYWORDS = 18
-EXACT_TERMS = {"ai", "ml", "cv", "nlp", "llm", "java", "go", "r"}
+EXACT_TERMS = {"quant", "ai", "ml", "cv", "nlp", "llm", "java", "go", "r"}
 
 
 def includes_jobs(query: str) -> bool:
@@ -147,9 +148,17 @@ def expand(query: str, use_llm: bool = True, client=None) -> dict:
     return {"keywords": local_expand(query), "source": "synonym_map", "llm_filters": {}}
 
 
+def summer_in_query(query: str) -> dict:
+    """"summer 2028 intern" -> that start year, if it is one of the years on offer."""
+    from .facts import year_options
+    m = re.search(r"\bsummer\s*(20\d\d)\b|\b(20\d\d)\s+summer\b", (query or "").lower())
+    year = int(m.group(1) or m.group(2)) if m else 0
+    return {"summer_year": year} if year in year_options() else {}
+
+
 def search_filters(query: str, llm_filters: dict) -> dict:
     """Use explicit workplace words. Let other model filters fill gaps in the local intent for this search."""
-    out = intent(query)
+    out = intent(query) | summer_in_query(query)
     for k, v in (llm_filters or {}).items():
         if k == "country" and re.search(r"\bnear me\b", query, re.I):
             continue
