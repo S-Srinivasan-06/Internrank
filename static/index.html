@@ -306,6 +306,8 @@
       <label for="resume-file">R&eacute;sum&eacute; file</label>
       <input id="resume-file" type="file" accept=".pdf,.docx" aria-describedby="resume-formats" required>
       <p id="resume-formats" class="fine">PDF or DOCX</p>
+        <label class="switch" id="resume-ai-row"><input type="checkbox" id="resume-ai" checked><span class="track"></span><span>Read it with Google Gemini (more accurate)</span></label>
+        <p class="fine">With this on, the file is sent to Google; on its free tier Google may use it to improve its products. Off: only the built-in parser reads it.</p>
       <p id="upload-message" role="status" hidden></p>
       <button class="btn btn-primary" type="submit">Upload</button>
     </form>

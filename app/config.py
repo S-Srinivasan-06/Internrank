@@ -19,7 +19,11 @@ ADMIN_LOGIN_EMAIL = os.getenv("ADMIN_LOGIN_EMAIL", "").strip()
 METRICS_TOKEN = os.getenv("METRICS_TOKEN", "").strip()
 ADMIN_USER_IDS = frozenset(part.strip().lower() for part in os.getenv("ADMIN_USER_IDS", "").split(",") if part.strip())
 HOSTED = HOSTED or ACCOUNTS
-RESUME_VISION_MODEL = os.getenv("RESUME_VISION_MODEL", "").strip()
+# Reads résumé files (PDF or image) directly. Flash Lite read a test PDF in 4 s when both Gemma models answered
+# "busy"; its free tier is small (15 a minute, 500 a day), so it is used for résumés only.
+RESUME_VISION_MODEL = os.getenv("RESUME_VISION_MODEL", "").strip() or "gemini-3.5-flash-lite"
+RESUME_MODELS = list(dict.fromkeys([RESUME_VISION_MODEL, "gemini-3.1-flash-lite"]))
+MODEL_CAPS = {RESUME_VISION_MODEL: (14, 480), "gemini-3.1-flash-lite": (14, 480)}     # (per minute, per day)
 
 SEARXNG_URL = os.getenv("SEARXNG_URL", "").strip()
 BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "").strip()

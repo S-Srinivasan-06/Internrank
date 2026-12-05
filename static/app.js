@@ -970,17 +970,57 @@ function resumeView(r) {
   if (!r.uploaded) return `<p class="fine">No résumé yet.</p>`;
   const e = r.education || {};
   return `<dl class="resume-dl">
-      <dt>File</dt><dd>${esc(r.filename)} <span class="muted">read with ${esc(r.extractor)}</span></dd>
+      <dt>File</dt><dd>${esc(r.filename)} <span class="muted">read with ${esc(r.read_by || r.extractor)}</span></dd>
+      ${r.reader_note ? `<dt>Note</dt><dd>${esc(r.reader_note)}</dd>` : ""}
       <dt>Education</dt><dd>${esc(e.degree || "degree not found")}${e.institution ? ", " + esc(e.institution) : ""}${e.grad_year ? ` · graduates <b>${e.grad_year}</b>` : " · graduation year not found"}</dd>
       <dt>Sections</dt><dd>${r.sections.map(esc).join(", ")}</dd>
       ${r.split_words_fixed.length ? `<dt>Fixed</dt><dd>Joined split words: ${r.split_words_fixed.map(esc).join(", ")}</dd>` : ""}
     </dl>
     <h3>Skills <span class="muted">${r.skills.length} listed, ${r.all_skills.length} found in total</span></h3>
-    <div class="chips-row">${r.all_skills.map(s => `<span class="chip plain">${esc(s)}</span>`).join("")}</div>
+    <div class="chips-row">${r.all_skills.map(s => `<span class="chip plain">${esc(s)}${(r.added_skills || []).includes(s) ? ' <i class="muted">added</i>' : ""}<button type="button" class="skill-del" data-skill="${esc(s)}" aria-label="Remove ${esc(s)}">${IC.x}</button></span>`).join("")}</div>
+    <form id="skill-add" class="skill-add" autocomplete="off">
+      <input name="skill" list="skill-names" placeholder="Add a skill" maxlength="40" aria-label="Add a skill" required>
+      <datalist id="skill-names"></datalist>
+      <button class="btn btn-sm" type="submit">Add</button>
+    </form>
+    <div id="skill-suggest"></div>
+    <p class="fine">These change your InternRank profile, not your résumé file. Add only skills you really have.</p>
     <h3>Search with</h3>
     <div class="chips-row">${r.suggested_keywords.map(k => `<button type="button" class="chip kw-suggest">${esc(k)}</button>`).join("")}</div>
     <p><button type="button" id="resume-del" class="btn btn-sm btn-quiet">Remove résumé</button></p>`;
 }
+// skills the postings ask for alongside yours, plus name completion for the box
+async function loadSkillSuggestions() {
+  if (!$("#skill-suggest")) return;
+  const token = accessToken;
+  try {
+    const s = await api("/api/resume/suggestions");
+    if (token !== accessToken || !$("#skill-suggest")) return;
+    $("#skill-names").innerHTML = s.vocabulary.map(v => `<option value="${esc(v)}"></option>`).join("");
+    $("#skill-suggest").innerHTML = s.suggested.length ? `<p class="fine">Often asked alongside your skills (tap one you have):</p>
+      <div class="chips-row">${s.suggested.map(x => `<button type="button" class="chip skill-pick" data-skill="${esc(x.skill)}" title="${x.postings} postings">+ ${esc(x.skill)}</button>`).join("")}</div>` : "";
+  } catch { /* the box still works without suggestions */ }
+}
+async function editSkills(change) {
+  const token = accessToken;
+  try {
+    const r = await api("/api/resume/skills", { method: "POST", body: change });
+    if (token !== accessToken) return;
+    $("#resume-out").innerHTML = resumeView(r); loadSkillSuggestions();
+    if (!state.status.hosted) state.dirty = true;
+  } catch (e) { toast("Not saved: " + e.message); }
+}
+$("#resume-out").addEventListener("submit", e => {
+  if (e.target.id !== "skill-add") return;
+  e.preventDefault();
+  const skill = new FormData(e.target).get("skill").trim();
+  if (skill) editSkills({ add: [skill] });
+});
+$("#resume-out").addEventListener("click", e => {
+  const del = e.target.closest(".skill-del"), pick = e.target.closest(".skill-pick");
+  if (del) editSkills({ remove: [del.dataset.skill] });
+  if (pick) editSkills({ add: [pick.dataset.skill] });
+});
 function syncAccountButtons() {
   const allowed = state.status.accounts ? !!accessToken : !state.status.hosted;
   $("#open-login").hidden = !state.status.accounts || allowed;
@@ -1021,6 +1061,7 @@ async function refreshResume() {
     const r = await api("/api/resume");
     if (intent !== resumeIntent) return;
     $("#resume-out").innerHTML = resumeView(r);
+    if (r.uploaded) loadSkillSuggestions();
     if (state.status.accounts) showFilters({ ...state.filterSettings, resume: r.uploaded });
   } catch (err) {
     if (intent !== resumeIntent) return;
@@ -1097,13 +1138,14 @@ $("#resume-form").addEventListener("submit", async e => {
   const file = $("#resume-file").files[0];
   if (!file) return;
   const image = /\.(png|jpe?g)$/i.test(file.name);
-  if (image && !confirm("Send this image to the Google model for transcription?")) return;
+  const useAi = $("#resume-ai").checked && !$("#resume-ai-row").hidden;
+  if (image && !useAi) return message("#upload-message", "A photo or screenshot needs the Gemini reader switched on.", true);
   const token = accessToken;
   const button = e.target.querySelector("button");
   button.disabled = true;
   message("#upload-message", "Reading file...");
   try {
-    const response = await fetch("/api/resume", { method: "POST", body: file, headers: { "X-Filename": encodeURIComponent(file.name), ...authorization(), ...(image ? { "X-Allow-Vision": "1" } : {}) } });
+    const response = await fetch("/api/resume", { method: "POST", body: file, headers: { "X-Filename": encodeURIComponent(file.name), ...authorization(), ...(useAi ? { "X-Allow-Vision": "1" } : {}) } });
     const body = await response.json();
     if (token !== accessToken) return;
     if (state.status.accounts && response.status === 401) return signOut();
@@ -1305,6 +1347,7 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
   }
   syncAccountButtons();
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
+  $("#resume-ai-row").hidden = !s.llm;
   if (s.resume_vision) {
     $("#resume-file").accept += ",.png,.jpg,.jpeg";
     $("#resume-formats").textContent = "PDF, DOCX, PNG or JPG";

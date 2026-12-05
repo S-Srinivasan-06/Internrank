@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import accounts, analytics, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
+from . import resume_ai, skills_edit, accounts, analytics, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -75,6 +75,7 @@ HOSTED_PREFIXES = ("/api/job/",)
 
 
 ACCOUNT_ROUTES = {("POST", "/api/account/login"), ("POST", "/api/account/signup"), ("GET", "/api/resume"),
+                  ("POST", "/api/resume/skills"), ("GET", "/api/resume/suggestions"),
                   ("PUT", "/api/account/applications"),
                   ("POST", "/api/resume"), ("DELETE", "/api/resume")}
 
@@ -425,8 +426,9 @@ def _resume_summary(r: dict | None) -> dict:
     if not r:
         return {"uploaded": False}
     return {"uploaded": True, "filename": r["filename"], "extractor": r["extractor"], "uploaded_at": r.get("uploaded_at"),
-            "split_words_fixed": r["split_words_fixed"], "sections": [k for k, v in r["sections"].items() if v],
+            "split_words_fixed": r["split_words_fixed"], "sections": list(dict.fromkeys([k for k, v in r["sections"].items() if v] + (r.get("model_sections") or []))),
             "contact": r["contact"], "education": r["education"], "skills": r["skills"], "all_skills": r["all_skills"],
+            "added_skills": r.get("added_skills") or [], "read_by": r.get("read_by"), "reader_note": r.get("reader_note"),
             "suggested_keywords": r["suggested_keywords"]}
 
 
@@ -480,14 +482,16 @@ def get_resume(request: Request):
 
 @app.post("/api/resume")
 async def upload_resume(request: Request):
-    """Body: the raw PDF or DOCX bytes. Header X-Filename: its name. Parsed here; the résumé never leaves this computer."""
+    """Body: the raw file bytes (PDF, DOCX, PNG or JPEG). Header X-Filename: its name. Header X-Allow-Vision: 1 lets
+    Gemini read it (the file is sent to Google); without it only the built-in parser runs."""
     name = Path(unquote(request.headers.get("x-filename", "resume.pdf")).replace("\\", "/")).name[:120]
     if "\x00" in name or ":" in name:
         raise HTTPException(422, "Use a filename without special path characters.")
     image = name.lower().endswith((".png", ".jpg", ".jpeg"))
     if not image and not name.lower().endswith((".pdf", ".docx")):
         raise HTTPException(422, "Upload a PDF, DOCX, PNG or JPEG.")
-    if image and request.headers.get("x-allow-vision") != "1":
+    allowed = request.headers.get("x-allow-vision") == "1"
+    if image and not allowed:
         raise HTTPException(422, "Confirm image transcription before sending a photo to the configured model.")
     account = None
     previous = None
@@ -501,11 +505,11 @@ async def upload_resume(request: Request):
             raise HTTPException(413, f"The file is larger than {limit // 1_000_000} MB.")
         data += chunk
     try:
-        parser = resume.parse_image if image else resume.parse
-        parsed = await run_in_threadpool(parser, bytes(data), name)
+        parsed = await run_in_threadpool(resume_ai.parse, bytes(data), name, allowed)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    profile = parsed | {"uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    old = (previous or {}).get("profile") if account else store.get_setting("resume")
+    profile = skills_edit.carry_over(parsed, old) | {"uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if account:
         await run_in_threadpool(account.replace, profile, previous)
         return _resume_summary(profile) | {"listings_rechecked": 0}
@@ -525,6 +529,45 @@ async def upload_resume(request: Request):
             staged.unlink(missing_ok=True)
     n = await run_in_threadpool(engine.reevaluate_all, store)   # the Eligible batch check depends on the résumé
     return _resume_summary(profile) | {"listings_rechecked": n}
+
+
+class SkillEdit(BaseModel):
+    add: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=30)
+    remove: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=30)
+
+
+def _stored_resume(request: Request):
+    if config.ACCOUNTS:
+        account = accounts.AccountResume(request.headers.get("authorization"))
+        row = account.read()
+        return account, row, row["profile"] if row else None
+    return None, None, store.get_setting("resume")
+
+
+@app.post("/api/resume/skills")
+def edit_skills(body: SkillEdit, request: Request):
+    """Add or remove skills on your InternRank profile (your file is not changed)."""
+    if limit := observe.limited("sync", request):
+        return limit
+    with _resume_lock:
+        account, row, profile = _stored_resume(request)
+        if not profile:
+            raise HTTPException(404, "Upload a résumé first.")
+        profile = skills_edit.apply(profile, body.add, body.remove)
+        if account:
+            account.replace(profile, row)
+        else:
+            store.set_setting("resume", profile)
+    return _resume_summary(profile)
+
+
+@app.get("/api/resume/suggestions")
+def skill_suggestions(request: Request):
+    """Skills the current postings ask for alongside yours, and the names the box can complete."""
+    _, _, profile = _stored_resume(request)
+    if not profile:
+        raise HTTPException(404, "Upload a résumé first.")
+    return skills_edit.suggestions(profile)
 
 
 @app.delete("/api/resume")

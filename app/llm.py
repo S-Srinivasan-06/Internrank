@@ -56,7 +56,8 @@ def _within_budget(now: float, name: str) -> bool:
     q = _minute.setdefault(name, deque())
     while q and now - q[0] > 60:
         q.popleft()
-    return len(q) < config.LLM_PER_MINUTE and _day["count"].get(name, 0) < config.LLM_PER_DAY
+    per_minute, per_day = config.MODEL_CAPS.get(name, (config.LLM_PER_MINUTE, config.LLM_PER_DAY))
+    return len(q) < min(per_minute, config.LLM_PER_MINUTE) and _day["count"].get(name, 0) < min(per_day, config.LLM_PER_DAY)
 
 
 def models_to_try(model_name: str | None) -> list[str]:

@@ -450,3 +450,8 @@ a.src{font-size:11.5px;color:var(--char-3)}
   .sidebar.f-open .f-sheet-foot .btn{flex:1;justify-content:center;height:44px}
   body.sheet-open{overflow:hidden}
 }
+/* editable skills on the profile */
+.chip .skill-del{display:inline-grid;place-items:center;width:20px;height:20px;border:0;background:none;cursor:pointer;color:var(--char-2)}
+.skill-add{display:flex;gap:8px;margin:10px 0}
+.skill-add input{flex:1;height:34px;border:1px solid var(--char);border-radius:var(--pill);padding:0 14px;font:13px var(--sans);background:var(--white);color:var(--char)}
+.skill-pick{cursor:pointer;padding:0 12px}
