@@ -46,38 +46,51 @@ const toast = msg => { const t = document.createElement("div"); t.className = "t
 // Search sends no filters of its own: the server uses the ones saved from the Filters panel.
 const filters = () => state.status?.hosted ? state.filters : {};
 
+// calendar days on this device: today is 0, tomorrow 1, yesterday -1
+const localDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayOf = iso => { if (!iso) return null; if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const d = new Date(iso); return isNaN(d) ? null : localDay(d); };
 function daysLeft(iso) {
-  if (!iso) return null;
-  const d = new Date(iso + "T23:59:59+05:30");
-  return Math.ceil((d - new Date()) / 86400000);
+  const day = dayOf(iso); if (!day) return null;
+  return Math.round((Date.parse(day) - Date.parse(localDay(new Date()))) / 86400000);
 }
 function fmtDate(iso) {
   return new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
-function payTag(j) {
-  if (j.pay_text) return `<span class="tag pay"><b>${esc(j.pay_text)}</b></span>`;
-  if (j.pay_monthly_inr) return `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/mo</span>`;
-  const label = { upto_only: "Only an 'up to' figure", paid_amount_unknown: "Paid, amount not stated",
-                  unclear_period: "Pay period unclear", unknown: "Pay not stated", unpaid: "Unpaid" }[j.pay_status] || "Pay unclear";
-  return `<span class="tag pay-unknown">${label}</span>`;
-}
-function deadlineTag(j) {
-  if (!j.deadline) return `<span class="tag">No deadline listed</span>`;
-  const n = daysLeft(j.deadline);
-  const cls = n !== null && n <= 3 ? "tag deadline-soon" : "tag";
-  const rel = n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`;
-  return `<span class="${cls}" title="Apply by ${fmtDate(j.deadline)}">${n < 0 ? "Closed" : "Closes " + rel}</span>`;
-}
 const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const demoBadge = j => j.is_demo ? `<span class="src-demo">Demo</span>` : "";
-// the one date a student can act on: an upcoming opening, else the deadline, else when it was posted
-function nextDate(j) {
-  const today = new Date().toISOString().slice(0, 10);
-  if (j.opens_at && j.opens_at.slice(0, 10) > today) return `<span class="tag when">Opens ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>`;
-  if (j.deadline) return deadlineTag(j).replace('class="tag', 'class="tag when');
-  if (j.opens_at) return `<span class="tag when">Open since ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>`;
-  if (j.published_at) return `<span class="tag">Posted ${esc(fmtDate(j.published_at.slice(0, 10)))}</span>`;
-  return "";
+// every card says when it was posted and when it closes; N/A when the posting doesn't
+function dayWord(iso) {
+  const n = daysLeft(iso);
+  return n === null ? "N/A" : n === 0 ? "Today" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : fmtDate(dayOf(iso));
+}
+function dateLine(j) {
+  const item = (label, iso, urgent) => `<span${urgent ? ' class="soon"' : ""}>${label}: <b>${esc(dayWord(iso))}</b></span>`;
+  const posted = daysLeft(j.published_at), left = daysLeft(j.deadline);
+  return [item("Posted", j.published_at, posted === 0 || posted === -1),
+    daysLeft(j.opens_at) > 0 ? item("Opens", j.opens_at, false) : "",
+    item(left < 0 ? "Closed" : "Closes", j.deadline, left === 0 || left === 1)].join("");
+}
+const regionNames = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
+const regionName = c => state.countryNames.get(c) || (/^[A-Z]{2}$/.test(c) && regionNames?.of(c)) || c;
+const few = (list, n) => list.slice(0, n).join(", ") + (list.length > n ? ` +${list.length - n}` : "");
+// only what the posting actually states, in one line
+function factLine(j, others) {
+  const facts = [], add = (text, cls = "") => facts.push(`<span${cls ? ` class="${cls}"` : ""}>${text}</span>`);
+  if (MODES[j.work_mode]) add(MODES[j.work_mode]);
+  const cities = [...new Set((j.places || []).map(p => p.city).filter(Boolean))], countries = (j.countries || []).map(regionName);
+  if (cities.length) add(esc(few(cities, 2)));
+  if (countries.length) add(esc(few(countries, 2)));
+  const pay = j.pay_text || (j.pay_monthly_inr ? `${inr(j.pay_monthly_inr)}/month` : "");
+  if (pay) add(`Pay: <b>${esc(pay)}</b>`, "pay");
+  else if (j.pay_status === "paid_amount_unknown") add("Paid");
+  else if (j.pay_status === "unpaid") add("Unpaid");
+  if (j.duration_months) add(`About ${esc(j.duration_months)} months`);
+  if ((j.skills || []).length) add(`${j.skills_required ? "Required" : "Skills"}: <b>${esc(few(j.skills, 6))}</b>`);
+  if ((j.degree || []).length) add(`Degree: ${esc(j.degree.join(", "))}`);
+  if (j.reference_lead) add("Reference lead");
+  if (others) add(`${others} other application${others > 1 ? "s" : ""} here`);
+  return facts.join("");
 }
 function jobCard(j, kind) {
   const app = appFor(j), others = otherAppsAt(j, app);
@@ -89,23 +102,14 @@ function jobCard(j, kind) {
   if (kind === "needs_verification") note = `<div class="note verify">To verify: ${j.reasons.filter(r => r.result !== "fail")
     .map(r => esc(r.result === "unknown" && /unconfirmed|not stated/.test(r.detail || "") ? r.detail : r.rule)).join(" · ")}</div>`;
   if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
-  const known = [], missing = [];
-  if (j.pay_text || j.pay_monthly_inr) known.push(payTag(j));
-  else if (["unknown", null, undefined].includes(j.pay_status)) missing.push("pay"); else known.push(payTag(j));
-  // "Mode unknown · country not stated": keep what is known as a tag, list the rest under Not stated
-  const parts = (j.location_summary || "").split(" · ").filter(Boolean);
-  const knownLoc = parts.filter(x => !/^mode unknown$|not stated$/i.test(x));
-  if (parts.some(x => /^mode unknown$/i.test(x))) missing.push("work mode");
-  if (parts.some(x => /countr(y|ies) not stated$/i.test(x))) missing.push(/countries/i.test(j.location_summary) ? "which countries" : "country");
-  if (knownLoc.length) known.push(`<span class="tag">${esc(knownLoc.join(" · "))}</span>`);
-  if (!j.deadline) missing.push("deadline");
-  if (j.duration_months) known.push(`<span class="tag">About ${esc(j.duration_months)} months</span>`);
+  const facts = factLine(j, others), about = j.about || j.company_about;
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}" data-url="${esc(j.url)}">
-
     <div>
       <h4>${esc(j.title)}</h4>${j.gone_at ? `<span class="tag gone" title="The job board stopped listing it ${esc(fmtDate(j.gone_at.slice(0, 10)))}">Taken down</span>` : ""}
       <div class="co">${esc(j.company)} <span class="host">· ${esc(discoverySource(j) || j.source_host)}</span>${demoBadge(j)}</div>
-      <div class="meta">${nextDate(j)}${known.join("")}${missing.length ? `<span class="tag unknowns">Not stated: ${missing.join(", ")}</span>` : ""}${j.reference_lead ? '<span class="tag">Reference lead &middot; check availability at source</span>' : ""}${others ? `<span class="tag">${others} other application${others > 1 ? "s" : ""} here</span>` : ""}</div>
+      ${about ? `<p class="about" title="${esc(about)}">${esc(about)}</p>` : ""}
+      ${facts ? `<div class="facts">${facts}</div>` : ""}
+      <div class="facts dates">${dateLine(j)}</div>
       ${note}
     </div>
     <div class="job-side">${isNew}<label class="apply-mark" title="Tick when you have applied"><input type="checkbox" class="applied-box" ${app ? "checked" : ""}> ${app ? `Applied${app.applied_on ? " · " + esc(fmtShort(app.applied_on)) : ""}` : "Applied"}</label><span class="arrow">${ARROW}</span></div>
@@ -341,18 +345,22 @@ function companyCard(k, jobs, also, mine) {
   const picked = areas.some(([a]) => a === state.coArea.get(k)) ? state.coArea.get(k) : null;
   const areaTag = ([a, n]) => `<button type="button" class="chip co-area" data-co-area="${esc(a)}" aria-pressed="${a === picked}">${esc(a)} <b>${n}</b></button>`;
   const modes = countBy(jobs, j => MODES[j.work_mode] ? [MODES[j.work_mode]] : []).map(([m, n]) => `${m} ${n}`);
-  const countries = countBy(jobs, j => j.countries || []).map(([c]) => countryName(c));
+  const countries = countBy(jobs, j => j.countries || []).map(([c]) => regionName(c));
   const facts = [...modes, ...countries.slice(0, 2), ...(countries.length > 2 ? [`+${countries.length - 2} countries`] : [])];
   const today = new Date().toISOString().slice(0, 10);
   const next = jobs.map(j => j.deadline).filter(d => d && d >= today).sort()[0];
   const shown = picked ? jobs.filter(j => areasOf(j).includes(picked)) : jobs;
   const open = state.openCos.has(k);
+  const what = jobs.map(j => j.company_about).find(Boolean);
+  const tech = countBy(jobs, j => j.skills || []).slice(0, 5).map(([s]) => s);
   return `<details class="co-card" data-co="${esc(k)}" ${open ? "open" : ""}><summary>
     <span class="avatar av-${[...k].reduce((n, c) => n + c.charCodeAt(0), 0) % 4}" aria-hidden="true">${esc(initials(name))}</span>
     <b class="co-name">${esc(name)}</b>
     <span class="co-counts">${counts}${mine ? ` · ${mine} application${mine > 1 ? "s" : ""}` : ""}${next ? ` · next deadline ${esc(fmtShort(next))}` : ""}</span>
+    ${what ? `<span class="co-about" title="${esc(what)}">${esc(what)}</span>` : ""}
+    ${tech.length ? `<span class="co-tech">Skills: <b>${esc(tech.join(", "))}</b></span>` : ""}
     <span class="co-tags">${areas.slice(0, 5).map(areaTag).join("")}${areas.length > 5 ? `<span class="tag">+${areas.length - 5} more areas</span>` : ""}</span>
-    ${facts.length ? `<span class="co-tags">${facts.map(f => `<span class="tag">${esc(f)}</span>`).join("")}</span>` : ""}
+    ${facts.length ? `<span class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}</span>` : ""}
     <span class="co-open">${open ? "Hide" : "Show"} ${jobs.length > 1 ? "postings" : "posting"}</span></summary>
     ${open ? `<div class="co-jobs">${picked ? `<p class="fine">${shown.length} of ${jobs.length}: ${esc(picked)}. Select the tag again to see all.</p>` : ""}${shown.map(j => jobCard(j, state.tab)).join("")}</div>` : ""}</details>`;
 }

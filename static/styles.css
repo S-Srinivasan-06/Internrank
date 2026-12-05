@@ -523,3 +523,19 @@ a.src{font-size:11.5px;color:var(--char-3)}
 #filters .btn-primary{background:var(--amber);border-color:var(--amber)}
 .f-toggle,#f-count-m.on{border-color:var(--amber)}
 #f-count-m.on{background:var(--amber)}
+/* a card's facts: one line, parted by bars, and only what the posting states */
+.about{margin:8px 0 0;font-size:13.5px;color:var(--char-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.facts{display:flex;flex-wrap:wrap;row-gap:2px;margin-top:8px;font-size:13px;color:var(--char-2);overflow:hidden}
+.facts > span{position:relative;padding:0 9px;margin-left:-1px;border-left:1px solid var(--char-3);line-height:1.35;overflow-wrap:anywhere}
+.facts{margin-left:-9px}
+.facts b{font-weight:500;color:var(--char)}
+.facts .pay b{color:var(--amber);font-weight:700}
+.facts.dates{margin-top:6px;font-size:12.5px;color:var(--char-3)}
+.facts .soon{color:var(--amber)}
+.facts .soon b{color:var(--amber);font-weight:700}
+.co-about{font-size:13px;color:var(--char-2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.co-tech{font-size:12.5px;color:var(--char-3)}
+.co-tech b{font-weight:500;color:var(--char)}
+.co-card .facts{justify-content:center;margin:0;font-size:12.5px}
+/* phones: the tick and arrow go under the card, so its facts get the full width */
+@media(max-width:560px){.job{grid-template-columns:minmax(0,1fr)}.job-side{flex-direction:row;align-items:center;justify-content:space-between}}

@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import resume_ai, skills_edit, accounts, analytics, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
+from . import resume_ai, skills_edit, accounts, analytics, describe, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -273,7 +273,8 @@ def card(it: dict) -> dict:
         "fit": it.get("fit"), "gone_at": it.get("gone_at"),
         "published_at": f.get("published_at"), "opens_at": f.get("opens_at"),
         "countries": filters.countries_of(f), "places": f["location"].get("places") or [],
-        "reference_lead": f.get("reference_lead", False),
+        "reference_lead": f.get("reference_lead", False), "duration_months": (f.get("duration") or {}).get("months"),
+        **describe.describe(it.get("title") or "", it.get("text") or it.get("snippet") or "", it.get("company") or ""),
         "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass" and c.get("active", True)]}
 
 

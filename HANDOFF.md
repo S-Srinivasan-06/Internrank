@@ -345,3 +345,4 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - 2026-12-05 Claude Code: on wide screens the filter panel collapses like a sidebar and is remembered; postings add columns to fill the space. Fixed unreadable near-deadline tags and cramped filter counts. Not deployed.
 - 2026-12-05 Claude Code: amber accent in the filter panel, View by and Applications as matching switches, name shown on phones, reference note removed. Not deployed.
 - 2026-12-05 Claude Code: on the public site, marking a job applied while signed out opens sign-in first and saves it afterwards (completion after sign-in not tried live).
+- 2026-12-05 Claude Code: cards show a line about the role, then only stated facts parted by bars (mode, place, pay, skills, degree), and Posted/Closes with N/A when missing (app/describe.py). Greenhouse posting dates now mapped (first_published); live shows them after deploy and the next refresh. Not deployed.

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 SKILLS: dict[str, list[str]] = {
     "Python": ["python"], "Java": ["java"], "C++": ["c++", "cpp"], "C#": ["c#"], "Go": ["golang"],
     "Rust": ["rust"], "JavaScript": ["javascript", "js"], "TypeScript": ["typescript", "ts"], "Kotlin": ["kotlin"],
-    "Scala": ["scala"], "R": [], "C": [], "SQL": ["sql"], "Bash": ["bash", "shell scripting"],
+    "Scala": ["scala"], "R": [], "C": [], "SQL": ["sql"], "Bash": ["bash", "shell scripting"], "MERN": ["mern"],
     "HTML": ["html", "html5"], "CSS": ["css", "css3"],
     "Spring": ["spring framework", "spring"], "Spring Boot": ["spring boot"], "Spring Security": ["spring security"],
     "Spring Data JPA": ["spring data jpa", "jpa", "hibernate"], "REST APIs": ["restful apis", "restful api", "rest apis",

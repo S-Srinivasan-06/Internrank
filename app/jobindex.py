@@ -33,7 +33,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import config, engine, expand, facts, filters, llm, rules
+from . import config, describe, engine, expand, facts, filters, llm, rules
 from .canon import SOURCE_RANK, canonical_url, host_of, source_type
 from .expand import fts_query
 from .sources import INTERN_RE
@@ -422,7 +422,8 @@ def build_row(lead: dict, today) -> dict:
             "duration_months": (f.get("duration") or {}).get("months"),
             "pay_text": pay_text(f["pay"]),
             "work_mode": f["location"]["mode"], "role_type": f["role_type"],
-            "published_at": lead.get("published_at"), "snippet": " ".join(text.split())[:220],
+            "published_at": lead.get("published_at") or f.get("published_at"), "snippet": " ".join(text.split())[:220],
+            **describe.describe(lead["title"], text, lead.get("company") or ""),
             # board postings carry no flag: decide from the title or commitment, never assume
             "internship": bool(lead["internship"]) if "internship" in lead else bool(
                 INTERN_RE.search(lead["title"]) or INTERN_RE.search(lead.get("commitment") or ""))}
@@ -514,6 +515,7 @@ class Index:
         self.checked = 0.0
         self.cards: list[dict] = []
         self.blobs: list[str] = []
+        self.texts: dict[str, str] = {}
         self.by_id: dict[str, dict] = {}
         self.matrix = None
         self.has_vec = None
@@ -553,6 +555,7 @@ class Index:
             cards.append(c)
             title, company, body = (r["search_text"].split("\n", 2) + ["", ""])[:3]
             blobs.append(r["search_text"].lower())
+            self.texts[c["id"]] = body
             fts.execute("INSERT INTO t(rowid, title, company, body) VALUES (?,?,?,?)", (i, title, company, body))
             v = unpack(r.get("embedding"))
             has.append(v is not None)
@@ -785,6 +788,9 @@ def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dic
     out = {k: c.get(k) for k in ("id", "title", "company", "url", "source", "source_type", "location_summary",
                                   "work_mode", "pay_monthly_inr", "pay_status", "deadline", "duration_months", "published_at", "pay_text",
                                   "snippet", "internship", "role_type", "first_seen")}
+    if "skills" not in c:        # indexed before cards carried these: read them from the stored text, once
+        c.update(describe.describe(c.get("title") or "", INDEX.texts.get(c.get("id"), ""), c.get("company") or ""))
+    out |= {k: c.get(k) for k in ("about", "company_about", "skills", "skills_required", "degree")}
     out["reference_lead"] = bool((c.get("facts") or {}).get("reference_lead"))
     out["gone_at"] = c.get("gone_at")
     out["opens_at"] = (c.get("facts") or {}).get("opens_at")

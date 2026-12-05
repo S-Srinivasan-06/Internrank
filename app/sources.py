@@ -135,6 +135,7 @@ def from_greenhouse(data: dict, company: str) -> list[dict]:
             st["country"] = country
         st["locations"] = [(j.get("location") or {}).get("name", "")]
         out.append({"title": j.get("title", ""), "company": j.get("company_name") or company,
+                    "published_at": published_at(j.get("first_published")),       # not updated_at: edits aren't postings
                     "url": j.get("absolute_url", ""), "text": head + "\n" + strip_html(j.get("content")), "commitment": "",
                     "structured": st})
     return out
