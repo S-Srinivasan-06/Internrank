@@ -12,3 +12,4 @@ docs/
 *.db*
 *.sqlite*
 *.xlsx
+.claude
