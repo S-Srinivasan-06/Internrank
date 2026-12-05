@@ -79,15 +79,13 @@ MODE = {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite", "on-site": "
 
 def _remote_countries(locations: list[str]) -> set[str] | None:
     """For a remote job, the countries named in its location fields, if every location names one."""
-    from .facts import COUNTRY_WORDS, country_code
+    from . import places
     found = set()
     for loc in filter(None, locations):
-        low = loc.lower()
-        c = next((code for code, pat in COUNTRY_WORDS.items() if re.search(pat, low)), None) or \
-            country_code(loc.split(",")[-1].replace("Remote", "").strip(" -"))
-        if not c:
+        named = places.parse([loc])["countries"]
+        if not named:
             return None
-        found.add(c)
+        found.update(named)
     return found or None
 
 
@@ -121,14 +119,9 @@ def from_lever(data: list, company: str) -> list[dict]:
 
 def _location_country(name: str) -> str | None:
     """The one country a board's location field names ("Zurich, CH", "Dublin, IE"); None if several or unknown."""
-    from .facts import COUNTRY_WORDS, country_code
-    found = set()
-    for part in filter(None, (p.strip() for p in re.split(r"[;|/]| or ", name or ""))):
-        low = part.lower()
-        code = next((c for c, pat in COUNTRY_WORDS.items() if re.search(pat, low)), None) or             country_code(low.split(",")[-1].strip())
-        if code:
-            found.add(code)
-    return found.pop() if len(found) == 1 else None
+    from . import places
+    named = places.parse([name])["countries"]
+    return named[0] if len(named) == 1 else None
 
 
 def from_greenhouse(data: dict, company: str) -> list[dict]:

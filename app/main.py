@@ -281,7 +281,8 @@ def locations():
     """Every country and city in the job list with its posting count, so the filter can offer them before a search."""
     jobindex.INDEX.ensure()
     out = filters.facets([(c, False) for c in jobindex.INDEX.cards], {}, engine.today_ist())
-    return {"countries": out["countries"], "places": out["places"]}
+    return JSONResponse({"countries": out["countries"], "places": out["places"]},
+                        headers={"Cache-Control": "public, max-age=300"})
 
 
 @app.get("/api/filters")

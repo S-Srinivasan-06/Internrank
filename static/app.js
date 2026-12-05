@@ -934,6 +934,7 @@ function readUrl() {
     f[k] = Array.isArray(def) || (["work_mode", "role_type"].includes(k) && all.length > 1) ? all
       : typeof def === "boolean" ? all[0] === "true" : typeof def === "number" ? Math.max(0, +all[0] || 0) : all[0];
   }
+  if (f.country === "india" && !f.countries?.length) { f.countries = ["IN"]; f.country = "any"; }     // older links
   return { f, q: u.get("q"), reference: u.get("view") === "reference" };
 }
 function applyUrl() {

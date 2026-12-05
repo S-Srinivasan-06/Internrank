@@ -85,3 +85,15 @@ def test_board_location_field_sets_countries_and_places():
     f = facts.apply_structured(facts.extract("Intern", "Work with us in the USA.", date(2026, 12, 5)),
                                {"locations": ["Mumbai / Bangalore"]}, date(2026, 12, 5))
     assert f["location"]["countries"] == ["IN"] and [p["city"] for p in f["location"]["places"]] == ["Mumbai", "Bengaluru"]
+
+
+@pytest.mark.parametrize("raw,code,shown", [("Hayward, CA", "US", "United States"), ("Indianapolis, IN", "US", "United States"),
+                                            ("Zurich, CH", "CH", "Switzerland"), ("Toronto, ON, CA", "CA", "Canada")])
+def test_card_text_and_filter_agree_on_the_country(raw, code, shown):
+    from datetime import date
+    from app import jobindex, sources
+    lead = sources.from_greenhouse({"jobs": [{"title": "Intern", "absolute_url": "https://x.test/1",
+                                              "location": {"name": raw}, "content": "Work on APIs."}]}, "Acme")[0]
+    card = jobindex.build_row(lead | {"source": "Greenhouse board: acme"}, date(2026, 12, 5))["card"]
+    loc = card["facts"]["location"]
+    assert loc["country"] == code and loc["countries"] == [code] and card["location_summary"].endswith(shown)

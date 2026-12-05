@@ -383,18 +383,17 @@ def apply_structured(f: dict, s: dict | None, today: date) -> dict:
         f["pay"] = {"status": "known", "monthly_inr": monthly, "currency": p["currency"], "min": p["amount"],
                     "evidence": f"{p['field']}: {p['currency']} {p['amount']:,.0f} per {p['period']}", "structured": True}
     loc = f["location"]
+    if s.get("mode"):
+        loc["mode"] = s["mode"]
+    if s.get("country") and loc["mode"] != "remote":
+        loc["country"] = s["country"]
+        loc["countries"] = [s["country"]]
     if s.get("locations"):
         named = places.parse(s["locations"])          # the board's own location field beats words in the body
         if named["countries"]:
             loc["countries"], loc["places"] = named["countries"], named["places"]
             if loc.get("country") not in named["countries"]:
                 loc["country"] = named["countries"][0]
-    if s.get("mode"):
-        loc["mode"] = s["mode"]
-    if s.get("country") and loc["mode"] != "remote":
-        loc["country"] = s["country"]
-        if not loc.get("countries"):
-            loc["countries"] = [s["country"]]
     if loc["mode"] == "remote" and s.get("remote_countries") and loc.get("remote_allowed") is None:
         loc["remote_allowed"] = sorted(s["remote_countries"])
         loc["evidence"] = s.get("location_field")

@@ -34,6 +34,22 @@ Card:
 Bearer `CRON_SECRET`. `refresh` rebuilds the job index and embeds up to 60 postings; `embed` embeds the next 60
 (call it a minute or more apart). Both return counts, and `embed_error` when Google refuses.
 
+## Search filters and response (additions)
+- `work_mode`, `role_type`: one value or a list (any of them). `countries`: ISO codes, any of them. `places`:
+  `"City|CC"`; a city narrows only its own country. A remote role counts for a country it allows.
+  `opens_within_days`: applications opening in the next N days.
+- A filter the posting can't answer puts it under `needs_verification` with that reason; a stated mismatch puts it in
+  `rejected`. `totals` counts all three before lists are cut.
+- `facets`: for each work mode, role, country and place, how many postings picking it would show.
+- `preview: true` counts a draft of filters (own rate limit, not in analytics).
+
+## GET /api/locations
+Every country and city in the job list with posting counts (cached 5 minutes).
+
+## PUT /api/account/applications
+Signed in (Bearer user token). Body `{"items": [...]}`; returns the merge of the device's and the account's lists
+(newest `updated` wins; `deleted` entries stay).
+
 ## GET /api/job/{id}
 Card plus `"text"` (full posting text), `"checks"` (every check: rule, result pass|fail|unknown, detail, evidence, active), `"facts"`.
 ## GET /api/job/{id}/verify

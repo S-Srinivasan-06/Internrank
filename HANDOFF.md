@@ -330,3 +330,8 @@ the ETH letter, and any ECG work (none found, so none claimed).
   search; any HTTP 4xx/5xx counted as "posting removed". See `docs/SPEED.md`. Needs: the query_cache SQL run once.
 
 - 2026-12-05 Codex: Added contextual listing provenance, kept source management local, and made failed searches retryable.
+
+- 2026-12-05 Claude Code: explainable filters (pass / fail / can't tell on every path, so tab totals add up), sort
+  beside results with a fixed contract, two-level location filter (countries, then cities; `app/places.py`), option
+  counts, timing shortcuts, Companies view, mobile filter sheet, Applied tick and Applications tab, account sync
+  (needs `supabase/migrations/20261205180000_account_applications.sql` run once; signed-in sync not yet tried live).
