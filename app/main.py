@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import resume_ai, skills_edit, accounts, analytics, describe, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
+from . import resume_ai, skills_edit, accounts, analytics, assistant, describe, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -69,7 +69,7 @@ app.add_middleware(observe.RequestContext)                 # outermost: request 
 
 HOSTED_ROUTES = {("GET", "/healthz"), ("GET", "/api/status"), ("GET", "/api/filters"),
                  ("GET", "/api/admin/analytics"), ("GET", "/api/query-catalog"), ("GET", "/api/locations"), ("GET", "/api/sources/health"),
-                 ("POST", "/api/search"), ("POST", "/api/chat"),
+                 ("POST", "/api/search"), ("POST", "/api/chat"), ("POST", "/api/assistant"),
                  ("POST", "/api/cron/refresh"), ("POST", "/api/cron/embed")}
 HOSTED_PREFIXES = ("/api/job/",)
 
@@ -154,6 +154,7 @@ class SearchIn(BaseModel):
     page: int = Field(1, ge=1)
     snapshot: bool = False
     preview: bool = False          # only counting what a draft of filters would show
+    title_only: bool = False       # the search words must be in the job title
 
 
 class ApplicationItem(BaseModel):
@@ -811,6 +812,33 @@ def do_chat(body: ChatIn, request: Request):
     msgs = [{"role": m.get("role") if m.get("role") in ("user", "assistant") else "user",
              "content": str(m.get("content") or "")[:1000]} for m in body.messages]
     return jobindex.chat(msgs, body.filters, profile=_rule_profile(_profile(request)))
+
+
+class AssistantIn(BaseModel):
+    messages: list[dict] = Field(min_length=1, max_length=20)
+    filters: dict = {}
+
+
+def _valid_filter(key, value):
+    try:
+        return FiltersIn(**{key: value}).model_dump(exclude_unset=True).get(key)
+    except Exception:
+        return None
+
+
+@app.post("/api/assistant")
+def do_assistant(body: AssistantIn, request: Request):
+    """The chat assistant: a reply and a search plan (words, filters, sort) that the page then runs.
+    On the public site it needs a signed-in account."""
+    if config.ACCOUNTS or config.HOSTED:
+        accounts.identity(request.headers.get("authorization"))
+    if not llm.enabled():
+        raise HTTPException(503, "The AI assistant isn't set up on this server (no Gemini key).")
+    if limit := observe.limited("search", request):
+        return limit
+    msgs = [{"role": m.get("role") if m.get("role") in ("user", "assistant") else "user",
+             "content": str(m.get("content") or "")[:1000]} for m in body.messages]
+    return assistant.plan(msgs, body.filters, _profile(request), _valid_filter)
 
 
 @app.get("/api/job/{jid}")

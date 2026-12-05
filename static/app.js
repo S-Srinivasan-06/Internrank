@@ -151,10 +151,10 @@ function appFor(j) {
 function otherAppsAt(j, own) { const c = coKey(j.company); return state.apps.filter(a => a !== own && coKey(a.company) === c).length; }
 // on the public site an application is saved to your account, so ticking it asks you to sign in first
 const needsLogin = () => !!state.status?.accounts && !accessToken;
-function askLogin(job) {
+function askLogin(job, text) {
   state.pendingMark = job || null;
   accountMode(false);
-  message("#account-message", job ? `Sign in to save your application for ${job.title}.` : "Sign in to save your applications.");
+  message("#account-message", text || (job ? `Sign in to save your application for ${job.title}.` : "Sign in to save your applications."));
   $("#login-sheet").showModal(); $("#account-email").focus();
 }
 async function markApplied(j) {
@@ -464,7 +464,7 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
   $("#list").innerHTML = skeletonRows(4);
   $("#list").setAttribute("aria-busy", "true");
   try {
-    const res = await api("/api/search", { method: "POST", body: { query: referenceOnly ? "" : q, keywords, use_llm: aiAllowed(), filters: { ...filters(), availability: state.stage }, ignore_intent: ignoreIntent, reference_only: false, snapshot: true } });
+    const res = await api("/api/search", { method: "POST", body: { query: referenceOnly ? "" : q, keywords, use_llm: false, filters: { ...filters(), availability: state.stage }, ignore_intent: ignoreIntent, reference_only: false, snapshot: true, title_only: state.titleOnly } });
     if (token !== accessToken || requestId !== searchRequest) return;
     state.page = 1;
     state.keywords = res.keywords; state.source = res.expansion_source;
@@ -865,6 +865,7 @@ function showFilters(r) {
   }
   $("#sort").value = r.filters.sort;
   $("#sort option[value=fit]").disabled = !r.resume;
+  drawSort();
   filterChips();
 }
 function readFilter(el) {
@@ -891,7 +892,7 @@ function pruned(body, current) {
   const gone = (current.countries || []).filter(c => !body.countries.includes(c));
   return gone.length ? { ...body, places: (body.places || current.places || []).filter(p => !gone.includes(p.split("|")[1])) } : body;
 }
-async function saveFilters(body) {
+async function saveFilters(body, quiet = false) {
   body = pruned(body, state.filters);
   if (state.status.hosted) {
     const { preset, ...edits } = body;
@@ -902,6 +903,7 @@ async function saveFilters(body) {
     const active = Object.keys(defaults).filter(k => !["sort", "strict", "hide_removed"].includes(k)
       && JSON.stringify(next[k]) !== JSON.stringify(defaults[k])).length;
     showFilters({ ...state.filterSettings, filters: next, active });
+    if (quiet) return writeUrl();
     // hosted: the filters live in this page, so run the search again with them (a repeat search is served from
     // the shared cache: no model call), whichever collection is showing
     if (state.view === "reference") runSearch(undefined, false, true);
@@ -912,6 +914,7 @@ async function saveFilters(body) {
   try {
     const r = await api("/api/filters", { method: "PUT", body });
     showFilters(r);
+    if (quiet) return;
     if (state.view === "reference") return runSearch(undefined, false, true);
     if (state.query && (body.countries || body.places || "opens_within_days" in body)) return runSearch(state.source === "edited" ? state.keywords : undefined);
     if (state.query && state.results.candidate_ids) {     // re-rank what we have: no new search, no rate limit
@@ -963,7 +966,7 @@ async function preview() {
   const reference = state.view === "reference";
   if (!reference && !state.query) { button.textContent = "Apply filters"; return; }
   try {
-    const r = await api("/api/search", { method: "POST", body: { query: reference ? "" : state.query, use_llm: aiAllowed(),
+    const r = await api("/api/search", { method: "POST", body: { query: reference ? "" : state.query, use_llm: false,
       keywords: reference || state.source !== "edited" ? undefined : state.keywords, filters: { ...state.draft, availability: state.stage }, snapshot: true, preview: true } });
     if (id !== previewRequest || !state.draft) return;
     state.draftFacets = r.facets; state.draftTotals = r.totals; renderLocations();
@@ -1130,10 +1133,8 @@ $("#resume-out").addEventListener("click", e => {
   if (pick) editSkills({ add: [pick.dataset.skill] });
 });
 // the public site asks for sign-in before using the model; the app on your own computer has no accounts
-const aiAllowed = () => !state.status?.hosted || !!accessToken;
 function syncAccountButtons() {
-  $("#ask-btn").hidden = $("#ask-help").hidden = !aiAllowed();
-  if (!aiAllowed()) { chatLog.length = 0; $("#ask-box").hidden = true; }
+  drawAi();
   const allowed = state.status.accounts ? !!accessToken : !state.status.hosted;
   $("#open-login").hidden = !state.status.accounts || allowed;
   $("#open-resume").hidden = $("#open-profile").hidden = !allowed;
@@ -1147,6 +1148,7 @@ function message(id, text, failed = false) {
 }
 function signOut() {
   accessToken = "";
+  ai.log = [];
   clearTimeout(syncTimer);
   if (state.synced) { state.synced = false; setApps(browserApps()); }   // the account's list leaves with the account
   state.syncError = false;
@@ -1202,7 +1204,7 @@ function accountMode(create) {
   $("#account-mode").textContent = create ? "Back to sign in" : "Create an account";
   message("#account-message", "");
 }
-$("#open-login").onclick = () => { state.pendingMark = null; accountMode(false); $("#login-sheet").showModal(); $("#account-email").focus(); };
+$("#open-login").onclick = () => { state.pendingMark = null; state.aiLogin = false; accountMode(false); $("#login-sheet").showModal(); $("#account-email").focus(); };
 $("#account-mode").onclick = () => accountMode(!signup);
 $("#password-toggle").onclick = e => {
   const password = $("#account-password");
@@ -1226,7 +1228,9 @@ $("#account-form").addEventListener("submit", async e => {
       const pending = state.pendingMark; state.pendingMark = null;
       $("#login-sheet").close();
       syncAccountButtons();
-      if (!pending) openProfile();
+      const forAi = state.aiLogin; state.aiLogin = false;
+      if (!pending && !forAi) openProfile();
+      if (forAi) openAi();
       await syncApps();                              // first, so the account's list can't overwrite the new tick
       if (pending && accessToken && !appFor(pending)) markApplied(pending);
     }
@@ -1269,7 +1273,7 @@ $("#resume-form").addEventListener("submit", async e => {
     if (!state.status.hosted) { state.dirty = true; loadInbox(); }
     if ($("#upload-sheet").open) {
       $("#upload-sheet").close();
-      openProfile();
+      if ($("#ai-panel").hidden) openProfile(); else { drawAiResume(); $("#ai-input").focus(); }
     }
   } catch (err) {
     if (token === accessToken) message("#upload-message", err.message, true);
@@ -1412,47 +1416,171 @@ function showOffline(e) {
   $("#search-form").querySelector("button").disabled = true;
 }
 
-$("#starter-query").addEventListener("change", event => {
-  if (!event.target.value) return;
-  $("#q").value = event.target.value;
-  event.target.selectedIndex = 0;
-  runSearch(null);
-});
-
-// ---------- ask: a question answered only from retrieved postings, with citations
-const chatLog = [];
-async function ask() {
-  const q = $("#q").value.trim();
-  if (!q) { $("#q").focus(); return toast("Type a question first"); }
-  const box = $("#ask-box"); box.hidden = false;
-  chatLog.push({ role: "user", content: q });
-  const draw = extra => { box.innerHTML = `<h2>Ask</h2>` + chatLog.map(m => m.role === "user"
-      ? `<p class="ask-q">${esc(m.content)}</p>` : `<div class="ask-a">${m.html}</div>`).join("") + (extra || "")
-    + `<p class="fine">Answers cite only postings listed here. <button type="button" class="link-btn" id="ask-clear">Clear</button></p>`; };
-  draw(`<div class="skel"></div><div class="skel short"></div>`);
-  $("#ask-btn").disabled = true;
-  try {
-    const messages = chatLog.slice(-8).map(m => ({ role: m.role, content: m.content }));
-    const r = await api("/api/chat", { method: "POST", body: { messages, filters: filters() } });
-    const link = n => { const c = r.citations.find(x => x.n === n);
-      return c ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.title + " · " + c.company)}">[${n}]</a>` : ""; };
-    const html = esc(r.answer).replace(/\[(\d+)\]/g, (_, n) => link(+n)).replace(/\n/g, "<br>")
-      + (!r.fallback && r.citations.length ? `<ul class="ask-cites">${r.citations.map(c => `<li>[${c.n}] <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> · ${esc(c.company)}</li>`).join("")}</ul>` : "");
-    chatLog.push({ role: "assistant", content: r.answer, html });
-    draw();
-  } catch (e) { chatLog.pop(); draw(`<p class="fine err">${esc(e.message)}</p>`); }
-  $("#ask-btn").disabled = false;
+// ---------- the search box: on focus, suggestions, browse and where to look
+state.titleOnly = localStorage.getItem("ir.titleonly") === "1";
+state.catalogQueries = [];
+function drawSuggestions() {
+  const typed = $("#q").value.trim().toLowerCase();
+  const words = typed.split(/\s+/).filter(Boolean);
+  const list = (words.length ? state.catalogQueries.filter(q => words.every(w => q.toLowerCase().includes(w))) : state.catalogQueries).slice(0, 12);
+  $("#sp-suggest").innerHTML = list.length ? list.map(q => `<button type="button" class="chip sp-pick">${esc(q)}</button>`).join("")
+    : `<span class="fine">No suggestion matches. Press Enter to search your words.</span>`;
 }
-$("#ask-btn").addEventListener("click", ask);
-$("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") { chatLog.length = 0; $("#ask-box").hidden = true; } });
+function openPop() {
+  if (!$("#search-pop").hidden) return;
+  document.querySelector(`[name=match-in][value="${state.titleOnly ? "title" : "all"}"]`).checked = true;
+  drawSuggestions(); $("#search-pop").hidden = false;
+}
+const closePop = () => { $("#search-pop").hidden = true; };
+$("#q").addEventListener("focus", openPop);
+$("#q").addEventListener("click", openPop);
+$("#q").addEventListener("input", () => { openPop(); drawSuggestions(); });
+$("#q").addEventListener("keydown", e => { if (e.key === "Escape") closePop(); });
+$("#search-form").addEventListener("submit", closePop);
+$("#search-pop").addEventListener("click", e => {
+  const pick = e.target.closest(".sp-pick");
+  if (pick) { $("#q").value = pick.textContent; closePop(); runSearch(null); }
+  if (e.target.id === "reference-search") closePop();
+});
+$("#search-pop").addEventListener("change", e => {
+  if (e.target.name !== "match-in") return;
+  state.titleOnly = e.target.value === "title"; localStorage.setItem("ir.titleonly", state.titleOnly ? "1" : "");
+  if (state.query && state.view !== "reference") runSearch(state.source === "edited" ? state.keywords : undefined);
+});
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#search-form")) closePop(); });
+document.addEventListener("focusin", e => { if (!e.target.closest("#search-form")) closePop(); });
+
+// ---------- sort: a menu in the page's own style over the plain select, which stays the source of truth
+function drawSort() {
+  const sel = $("#sort"), opts = [...sel.options].filter(o => !o.hidden && !o.disabled);
+  $("#sort-label").textContent = sel.selectedOptions[0]?.textContent || "Best match";
+  $("#sort-list").innerHTML = opts.map(o => `<li role="option" data-v="${o.value}" aria-selected="${o.value === sel.value}" tabindex="-1">
+    <span>${esc(o.textContent)}</span>${o.value === sel.value ? `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>` : ""}</li>`).join("");
+}
+function sortMenu(open) {
+  $("#sort-list").hidden = !open; $("#sort-btn").setAttribute("aria-expanded", String(open));
+  if (open) { drawSort(); ($("#sort-list [aria-selected=true]") || $("#sort-list li"))?.focus(); }
+}
+function pickSort(v) {
+  sortMenu(false); $("#sort-btn").focus();
+  if (v === $("#sort").value) return;
+  $("#sort").value = v; drawSort(); $("#sort").dispatchEvent(new Event("change"));
+}
+$("#sort-btn").addEventListener("click", () => sortMenu($("#sort-list").hidden));
+$("#sort-list").addEventListener("click", e => { const li = e.target.closest("li"); if (li) pickSort(li.dataset.v); });
+$("#sort-list").addEventListener("keydown", e => {
+  const items = [...$("#sort-list").children], i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus(); }
+  else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (items[i]) pickSort(items[i].dataset.v); }
+  else if (e.key === "Escape" || e.key === "Tab") { sortMenu(false); if (e.key === "Escape") $("#sort-btn").focus(); }
+});
+document.addEventListener("pointerdown", e => { if (!e.target.closest(".sort-menu")) sortMenu(false); });
+
+// ---------- AI assistant: chat on the right; it searches, sets filters and sorts the page for you
+const ai = { log: [], busy: false };
+const aiNeedsLogin = () => !!state.status?.accounts && !accessToken;
+const aiOff = () => !state.status?.llm || (state.status?.hosted && !state.status?.accounts);
+function drawAi() {
+  if (!state.status) return;
+  const gate = aiOff() ? `<p>The AI assistant isn't available on this server.</p>`
+    : aiNeedsLogin() ? `<p><b>Sign in to use the AI assistant.</b></p><p class="fine">It reads your résumé, chats with you and runs searches with the right filters and sort. Signing in keeps your résumé and applications in your account.</p>
+      <button type="button" class="btn btn-sm btn-primary" id="ai-login">Sign in</button>` : "";
+  $("#ai-gate").innerHTML = gate; $("#ai-gate").hidden = !gate; $("#ai-main").hidden = !!gate; $("#ai-new").hidden = !!gate;
+  $("#ai-log").innerHTML = ai.log.length ? ai.log.map(m => `<div class="ai-msg ${m.role}">${m.html || esc(m.content)}</div>`).join("")
+    + (ai.busy ? `<div class="ai-msg assistant ai-typing" aria-label="Thinking"><i></i><i></i><i></i></div>` : "")
+    : `<div class="ai-hello"><p>Tell me what you're looking for and I'll search, set the filters and sort the results for you.</p>
+      ${["Paid remote internships in machine learning", "Backend internships in India, closing soon", "What suits my résumé?"]
+        .map(t => `<button type="button" class="chip ai-try">${esc(t)}</button>`).join("")}</div>`;
+  $("#ai-log").scrollTop = $("#ai-log").scrollHeight;
+  $("#ai-form button").disabled = ai.busy;
+}
+async function drawAiResume() {
+  const box = $("#ai-resume");
+  if (aiOff() || aiNeedsLogin()) { box.innerHTML = ""; return; }
+  try {
+    const r = await api("/api/resume");
+    const e = r.education || {};
+    box.innerHTML = r.uploaded
+      ? `<span><b>Résumé:</b> ${esc([e.degree, e.grad_year && "graduating " + e.grad_year, `${(r.all_skills || []).length} skills`].filter(Boolean).join(" · "))}</span>
+         <button type="button" class="link-btn" id="ai-resume-up">Replace</button>`
+      : `<span>Add your résumé and I'll match roles to your skills.</span><button type="button" class="btn btn-sm" id="ai-resume-up">Upload résumé</button>`;
+  } catch { box.innerHTML = ""; }
+}
+function openAi() {
+  $("#ai-panel").hidden = false; document.body.classList.add("ai-open");
+  $("#open-ai").setAttribute("aria-expanded", "true");
+  drawAi(); drawAiResume();
+  (aiNeedsLogin() ? $("#ai-login") : $("#ai-input"))?.focus();
+}
+function closeAi() {
+  $("#ai-panel").hidden = true; document.body.classList.remove("ai-open");
+  $("#open-ai").setAttribute("aria-expanded", "false"); $("#open-ai").focus();
+}
+$("#open-ai").addEventListener("click", () => $("#ai-panel").hidden ? openAi() : closeAi());
+$("#ai-close").addEventListener("click", closeAi);
+$("#ai-new").addEventListener("click", () => { ai.log = []; drawAi(); $("#ai-input").focus(); });
+$("#ai-panel").addEventListener("keydown", e => { if (e.key === "Escape" && narrow()) closeAi(); });
+$("#ai-panel").addEventListener("click", e => {
+  if (e.target.id === "ai-login") { state.aiLogin = true; askLogin(null, "Sign in to use the AI assistant."); }
+  else if (e.target.id === "ai-resume-up") openUpload();
+  else if (e.target.closest(".ai-try")) { $("#ai-input").value = e.target.textContent; $("#ai-form").requestSubmit(); }
+  else if (e.target.closest(".ai-open-job")) { e.preventDefault(); window.open(e.target.closest(".ai-open-job").href, "_blank", "noopener"); }
+});
+$("#ai-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ai-form").requestSubmit(); } });
+// what the plan changed, in words a student reads
+const SORT_WORDS = { relevance: "best match", stipend: "highest pay", deadline: "deadline soonest", opening: "opening soonest", duration: "shortest duration", fit: "best résumé fit", newest: "newest" };
+function planSummary(p) {
+  const bits = [];
+  if (p.clear_filters) bits.push("cleared your old filters");
+  for (const [k, v] of Object.entries(p.filters || {})) {
+    const val = Array.isArray(v) ? (k === "countries" ? v.map(regionName) : v).join(", ") || "any" : typeof v === "boolean" ? (v ? "on" : "off") : v;
+    bits.push(`${k.replace(/_/g, " ")}: ${val}`);
+  }
+  if (p.sort) bits.push(`sorted by ${SORT_WORDS[p.sort] || p.sort}`);
+  return bits;
+}
+async function applyPlan(p) {
+  const changes = { ...(p.clear_filters ? { preset: "none" } : {}), ...(p.filters || {}) };
+  if (p.sort) changes.sort = p.sort;
+  if (p.clear_filters) setStage(null);
+  $("#q").value = p.query || "";
+  if (Object.keys(changes).length) await saveFilters(changes, true);
+  if (p.query) await runSearch(); else await runSearch(null, true, true);
+  state.tab = state.results.match.length || !state.results.needs_verification.length ? "match" : "needs_verification";
+  render();
+}
+$("#ai-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#ai-input").value.trim();
+  if (!text || ai.busy) return;
+  if (aiNeedsLogin()) return drawAi();
+  ai.log.push({ role: "user", content: text }); ai.busy = true; $("#ai-input").value = ""; drawAi();
+  try {
+    const p = await api("/api/assistant", { method: "POST", body: { messages: ai.log.slice(-10).map(m => ({ role: m.role, content: m.content })), filters: state.filters || {} } });
+    let html = `<p>${esc(p.reply)}</p>`;
+    if (p.search) {
+      await applyPlan(p);
+      const t = state.results.totals || {}, top = state.results[state.tab].slice(0, 3);
+      const did = planSummary(p);
+      html += `<p class="ai-did">${p.query ? `Searched <b>${esc(p.query)}</b>` : "Showing all postings"}${did.length ? " · " + esc(did.join(" · ")) : ""}</p>
+        <p class="ai-count"><b>${t.match ?? 0}</b> matches · <b>${t.needs_verification ?? 0}</b> to verify</p>`
+        + (top.length ? `<ol class="ai-jobs">${top.map(j => `<li><a class="ai-open-job" href="${esc(j.url)}">${esc(j.title)}</a><span> · ${esc(j.company)}</span></li>`).join("")}</ol>` : "");
+    }
+    ai.log.push({ role: "assistant", content: p.reply + (p.search ? ` (searched: ${p.query || "all postings"})` : ""), html });
+  } catch (err) {
+    ai.log.pop(); $("#ai-input").value = text;
+    if (/401|sign in|signed in/i.test(err.message) && state.status?.accounts) signOut();
+    ai.log.push({ role: "assistant", content: "", html: `<p class="fine err">${esc(err.message)}</p>`, error: true });
+  }
+  ai.log = ai.log.filter((m, i) => !m.error || i === ai.log.length - 1);
+  ai.busy = false; drawAi(); $("#ai-input").focus();
+});
 
 (async function init() {
   if (location.protocol === "file:") return showOffline();
   try { await api("/healthz"); } catch (e) { return showOffline(e); }
   applyStatus(await api("/api/status"));
-  api("/api/query-catalog").then(({ queries }) => {
-    $("#starter-query").append(...queries.map(query => new Option(query, query)));
-  }).catch(() => { $("#starter-query").disabled = true; });
+  api("/api/query-catalog").then(({ queries }) => { state.catalogQueries = queries; drawSuggestions(); }).catch(() => {});
   const s = state.status;
   $("#open-sources").hidden = s.hosted;
   $("#admin-link").hidden = !s.admin_enabled;

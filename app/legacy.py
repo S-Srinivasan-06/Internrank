@@ -3,7 +3,7 @@ job index. Locally each result is also saved to the listings database, so the li
 your answers, fit and company checks keep working with the same numeric ids."""
 from __future__ import annotations
 
-from . import config, engine, filters, jobindex, rules
+from . import config, engine, expand, filters, jobindex, rules
 from .canon import canonical_url, host_of
 
 
@@ -42,6 +42,11 @@ def search(store, body, profile) -> dict:
         res = jobindex.browse(prefs, profile=profile, page_size=300)
         res["semantic"] = False
     found = [_card(c) for c in res["results"]]
+    if getattr(body, "title_only", False) and res.get("keywords") and not res.get("browse"):
+        # "job titles only": one of the search's keywords must be in the title itself
+        found = [c for c in found if any(expand.text_has(str(c.get("title") or "").lower(), expand.fts_terms(k))
+                                         for k in res["keywords"])]
+        res["totals"] = None
     rejected = [_card(c) for c in res.get("rejected", [])][:100]
     if not config.HOSTED:
         merged = filters.merge(prefs) | res["from_query"]
