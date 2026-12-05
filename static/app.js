@@ -338,7 +338,8 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
     state.results = { match: [], needs_verification: [], rejected: [] }; state.warnings = [];
     render();
     $("#list").innerHTML = `<div class="empty">${esc(e.message.replace(/^Search provider error: /, ""))}
-      <div style="margin-top:12px"><button class="btn btn-sm" onclick="openSources()">Open Sources</button></div></div>`;
+      <div style="margin-top:12px"><button class="btn btn-sm" id="retry-search">Try search again</button></div></div>`;
+    $("#retry-search").onclick = () => runSearch(keywords, ignoreIntent, referenceOnly);
   }
 }
 
@@ -488,7 +489,8 @@ async function showDetail(id) {
         <dt>Deadline</dt><dd>${j.deadline ? fmtDate(j.deadline) : "Not stated"}</dd>
         <dt>Start</dt><dd>${esc(start)}</dd>
         <dt>Visa</dt><dd>${f.visa.support === true ? "Supported" : f.visa.support === false ? "Not supported" : "Not stated"}</dd>
-        <dt>Source</dt><dd>${esc(discoverySource(j) || srcType)}</dd>
+        <dt>Posting source</dt><dd>${esc(srcType || j.source_host || "Unknown")}</dd>
+        ${discoverySource(j) ? `<dt>Found through</dt><dd>${esc(discoverySource(j))}</dd>` : ""}
         <dt>First seen</dt><dd>${new Date(j.first_seen).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</dd>
       </dl><a class="btn btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener">Open original posting ${ARROW}</a>
       ${j.application ? `<a class="btn mark-applied done" href="#/" data-goto="applied">Tracked · ${esc(j.application.status)}</a>`
@@ -1116,6 +1118,7 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
     $("#starter-query").append(...queries.map(query => new Option(query, query)));
   }).catch(() => { $("#starter-query").disabled = true; });
   const s = state.status;
+  $("#open-sources").hidden = s.hosted;
   $("#admin-link").hidden = !s.admin_enabled;
   if (s.hosted) {
     document.querySelectorAll("[data-local-only]").forEach(el => { el.hidden = true; });

@@ -29,7 +29,7 @@
       <button id="open-resume" class="btn btn-sm btn-primary" type="button" hidden>Upload r&eacute;sum&eacute;</button>
       <button id="open-profile" class="btn btn-sm" type="button" hidden>Profile</button>
       <a id="admin-link" class="btn btn-sm" href="/admin" hidden>Admin</a>
-      <button id="open-sources" class="btn btn-sm" type="button">Sources</button>
+      <button id="open-sources" hidden class="btn btn-sm" type="button">Manage sources</button>
       <label class="switch" data-local-only title="Use labelled demo listings instead of live sources"><input type="checkbox" id="demo-toggle"><span class="track"></span><span>Demo</span></label>
     </div>
   </div>
@@ -191,6 +191,11 @@
           <button class="tab" data-local-only data-tab="saved" role="tab">Saved <span class="count" id="c-saved">0</span></button>
           <span class="tab-ink" aria-hidden="true"></span>
         </nav>
+        <details class="source-guide fine">
+          <summary>Where listings come from</summary>
+          <p>Employer boards and university sites publish opportunities directly. Public job feeds can carry delayed copies. Open the original posting to confirm availability before applying.</p>
+          <p>Reference leads identify programs worth checking. Their inclusion does not confirm an opening. For a specific role, open its checks to see which requirements the posting supports and which still need verification.</p>
+        </details>
         <p id="tab-help" class="tab-help"></p>
         <div id="warnings" class="warnings" hidden></div>
         <div id="list" class="list"></div>
@@ -210,11 +215,11 @@
   <section id="view-detail" hidden></section>
 </main>
 
-<dialog id="sources" class="sheet">
-  <form method="dialog" class="sheet-head"><h2>Sources</h2><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6"/></svg></button></form>
+<dialog id="sources" class="sheet" aria-labelledby="sources-title">
+  <form method="dialog" class="sheet-head"><h2 id="sources-title">Manage sources</h2><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3.2 3.2l5.6 5.6M8.8 3.2l-5.6 5.6"/></svg></button></form>
   <section class="sheet-sec">
     <h3>Employer job boards <span class="muted">no key needed</span></h3>
-    <p class="fine">Public job-board APIs from Greenhouse, Lever and Ashby. The slug is in the careers URL, e.g. jobs.lever.co/<b>palantir</b>. Every search asks each board for its current list; an unchanged board answers in a few bytes.</p>
+    <p class="fine">Public job-board APIs from Greenhouse, Lever and Ashby. The slug is in the careers URL, e.g. jobs.lever.co/<b>palantir</b>. These boards supply listings to InternRank. Search results can come from the index.</p>
     <ul id="board-list" class="board-list"></ul>
     <form data-local-only id="board-add" class="board-add" autocomplete="off">
       <select id="b-ats" aria-label="Board type"><option value="greenhouse">Greenhouse</option><option value="lever">Lever</option><option value="ashby">Ashby</option></select>

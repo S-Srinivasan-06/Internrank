@@ -328,3 +328,5 @@ the ETH letter, and any ECG work (none found, so none claimed).
   two-strike deletion, duration sort, per-model Gemma budgets with the 31B model as backup, embedding model switched
   to gemini-embedding-2 (001's daily quota ran out). Fixed: on the live site a filter or sort change never re-ran the
   search; any HTTP 4xx/5xx counted as "posting removed". See `docs/SPEED.md`. Needs: the query_cache SQL run once.
+
+- 2026-12-05 Codex: Added contextual listing provenance, kept source management local, and made failed searches retryable.
