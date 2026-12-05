@@ -60,3 +60,12 @@ def test_adding_and_removing_skills_survives_a_new_upload(monkeypatch):
     assert c.post("/api/resume/skills", json={"add": ["Golang"]}).json()["added_skills"] == ["Go"]
     s = c.get("/api/resume/suggestions").json()
     assert s["suggested"][0] == {"skill": "Docker", "postings": 3} and "Go" not in s["vocabulary"]
+
+
+def test_the_extractor_that_keeps_the_headings_wins(monkeypatch):
+    good = "Asha Verma\nEducation\nB.Tech, Example Institute 2023 - 2027\nTechnical Skills\nPython, SQL\nProjects\nChat app"
+    run_together = "Asha Verma Education B.Tech, Example Institute 2023 - 2027 Technical Skills Python, SQL Projects Chat app"
+    monkeypatch.setattr(resume, "_pdf_texts", lambda data: {"pypdf": good, "pdfminer": run_together})
+    p = resume.parse(b"%PDF-1.4", "a.pdf")
+    assert p["extractor"] == "pypdf" and p["education"]["degree"] == "B.Tech" and p["education"]["grad_year"] == 2027
+    assert {"education", "skills", "projects"} <= set(p["sections"]) and p["skills"] == ["Python", "SQL"]

@@ -185,12 +185,13 @@ def extract(data: bytes, filename: str) -> Extracted:
     for k, t in texts.items():
         other = {w.lower() for k2, t2 in texts.items() if k2 != k for w in WORD.findall(t2)}
         pairs = find_split_words(t, other, spelled_whole(t))
-        scored[k] = (len(pairs), _orphans(t), pairs)
-    # fewest split words, then fewest orphaned date lines, then pypdf (it keeps a line's columns together)
-    best = min(texts, key=lambda k: (scored[k][0], scored[k][1], k != "pypdf"))
-    pairs = scored[best][2]
+        scored[k] = (-len(split_sections(t)[1]), len(pairs), _orphans(t), pairs)
+    # most section headings found (an extractor that runs lines together loses them all), then fewest split words,
+    # then fewest orphaned date lines, then pypdf (it keeps a line's columns together)
+    best = min(texts, key=lambda k: (*scored[k][:3], k != "pypdf"))
+    pairs = scored[best][3]
     return Extracted(join_split_words(texts[best], pairs), best, texts, [a + " " + b for a, b in pairs],
-                     {k: scored[k][1] for k in texts})
+                     {k: scored[k][2] for k in texts})
 
 
 def _orphans(text: str) -> int:
