@@ -8,7 +8,7 @@ const state = { query: "", keywords: [], source: "", results: { match: [], needs
                 tab: "match", saved: [], status: null, newIds: new Set(),
                 inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null, cards: new Map(), tombs: [], synced: false,
                 by: localStorage.getItem("ir.by") || "postings", coSort: localStorage.getItem("ir.cosort") || "count",
-                openCos: new Set(), countryNames: new Map(), catalog: null, draft: null };
+                openCos: new Set(), coArea: new Map(), chipsOpen: localStorage.getItem("ir.chips") === "open", countryNames: new Map(), catalog: null, draft: null };
 const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
 // Small line icons (one colour, currentColor), instead of text glyphs.
@@ -248,6 +248,9 @@ function render(quiet = false) {
   $("#warnings").innerHTML = w.length ? `<b>Some sources failed</b> (others still searched): ${w.map(esc).join(" · ")}` : "";
   moveInk();
   const list = $("#list");
+  const results = ["match", "needs_verification"].includes(state.tab);
+  list.classList.toggle("co-grid", results && state.by === "companies" && !!r[state.tab].length && list.getAttribute("aria-busy") !== "true");
+  list.classList.toggle("job-grid", results && state.by !== "companies" && !!r[state.tab].length);
   if (!quiet) { list.classList.remove("enter"); void list.offsetWidth; list.classList.add("enter"); }
   $("#search-pages").hidden = true;
   const views = { saved: savedView, inbox: inboxView, applied: appliedView };
@@ -282,6 +285,68 @@ function render(quiet = false) {
                  for (const j of r.rejected) state.cards.set(String(j.id), j); }
 }
 
+// what a role is about, read from its title; the first areas that fit, most specific first
+const ROLE_AREAS = [
+  ["Machine learning", /machine learning|\bml(ops)?\b|\bai\b|artificial intelligence|deep learning|\bllm|language model|\bnlp\b|computer vision|perception/i],
+  ["Data", /\bdata\b|analytics|analyst|business intelligence/i],
+  ["Backend", /back[- ]?end|\bapi\b|server[- ]side|distributed system|database/i],
+  ["Frontend", /front[- ]?end|\bui\b|web (developer|engineer)|\breact\b/i],
+  ["Full stack", /full[- ]?stack/i],
+  ["Mobile", /\bios\b|android|mobile/i],
+  ["Cloud and DevOps", /cloud|devops|\bsre\b|reliability|infrastructure|platform|network/i],
+  ["Security", /secur|privacy|cryptograph/i],
+  ["QA and testing", /\bqa\b|\btest(ing)?\b|quality/i],
+  ["Hardware", /hardware|embedded|firmware|\bfpga\b|\basic\b|silicon|electrical|circuit|\brf\b|\bchip/i],
+  ["Robotics and autonomy", /robot|autonom|controls?\b|mechatronic/i],
+  ["Mechanical and civil", /mechanical|civil|manufactur|aerospace|propulsion|structur|thermal|chemical/i],
+  ["Software", /software|developer|programm|\bswe\b|\bsde\b|\bc\+\+|python|java\b/i],
+  ["Quant and trading", /quant|trad(ing|er)\b/i],
+  ["Product", /product (manag|intern|owner|strategy)|program manag|project manag|strategy/i],
+  ["Design", /design(er)?\b|\bux\b|user experience/i],
+  ["Marketing and sales", /marketing|sales|growth|content|communications|brand|business develop|account (exec|manag)|go-to-market/i],
+  ["Finance", /financ|invest|banking|capital markets|\btax\b|audit|accounting|controller|\brisk\b|econom|private equity|fund admin/i],
+  ["People and legal", /legal|counsel|policy|recruit|talent|\bhr\b|human resources|people|compliance|affairs/i],
+  ["Operations", /operations|supply chain|logistics|support|customer|sourcing|procurement|process improvement|workplace|safety/i],
+  ["Systems and IT", /\b([Ss]ystems?|SYSTEMS?|IT)\b|[Ii]nformation [Tt]echnology|[Ii]ntegration|[Aa]utomation|[Ss]olutions [Ee]ngineer/],
+  ["Research", /research|scientist/i],
+];
+const areasOf = j => {
+  const found = ROLE_AREAS.filter(([, re]) => re.test(j.title || "")).map(([name]) => name);
+  if (!found.length && j.role_type === "research") found.push("Research");   // "MS/PhD" in a title is a degree, not an area
+  return found.length ? found.slice(0, 3) : ["Other roles"];
+};
+const countBy = (jobs, keys) => {
+  const n = new Map();
+  for (const j of jobs) for (const k of new Set(keys(j))) n.set(k, (n.get(k) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+const MODES = { remote: "Remote", onsite: "On-site", hybrid: "Hybrid" };
+const initials = name => String(name || "?").replace(/\(.*?\)/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
+
+function companyCard(k, jobs, also, mine) {
+  const name = jobs[0].company;
+  const counts = state.tab === "match" ? `${jobs.length} matching posting${jobs.length > 1 ? "s" : ""}${also ? ` · ${also} to verify` : ""}`
+    : `${jobs.length} to verify${also ? ` · ${also} matching` : ""}`;
+  const areas = countBy(jobs, areasOf);
+  const picked = areas.some(([a]) => a === state.coArea.get(k)) ? state.coArea.get(k) : null;
+  const areaTag = ([a, n]) => `<button type="button" class="chip co-area" data-co-area="${esc(a)}" aria-pressed="${a === picked}">${esc(a)} <b>${n}</b></button>`;
+  const modes = countBy(jobs, j => MODES[j.work_mode] ? [MODES[j.work_mode]] : []).map(([m, n]) => `${m} ${n}`);
+  const countries = countBy(jobs, j => j.countries || []).map(([c]) => countryName(c));
+  const facts = [...modes, ...countries.slice(0, 2), ...(countries.length > 2 ? [`+${countries.length - 2} countries`] : [])];
+  const today = new Date().toISOString().slice(0, 10);
+  const next = jobs.map(j => j.deadline).filter(d => d && d >= today).sort()[0];
+  const shown = picked ? jobs.filter(j => areasOf(j).includes(picked)) : jobs;
+  const open = state.openCos.has(k);
+  return `<details class="co-card" data-co="${esc(k)}" ${open ? "open" : ""}><summary>
+    <span class="avatar av-${[...k].reduce((n, c) => n + c.charCodeAt(0), 0) % 4}" aria-hidden="true">${esc(initials(name))}</span>
+    <b class="co-name">${esc(name)}</b>
+    <span class="co-counts">${counts}${mine ? ` · ${mine} application${mine > 1 ? "s" : ""}` : ""}${next ? ` · next deadline ${esc(fmtShort(next))}` : ""}</span>
+    <span class="co-tags">${areas.slice(0, 5).map(areaTag).join("")}${areas.length > 5 ? `<span class="tag">+${areas.length - 5} more areas</span>` : ""}</span>
+    ${facts.length ? `<span class="co-tags">${facts.map(f => `<span class="tag">${esc(f)}</span>`).join("")}</span>` : ""}
+    <span class="co-open">${open ? "Hide" : "Show"} ${jobs.length > 1 ? "postings" : "posting"}</span></summary>
+    ${open ? `<div class="co-jobs">${picked ? `<p class="fine">${shown.length} of ${jobs.length}: ${esc(picked)}. Select the tag again to see all.</p>` : ""}${shown.map(j => jobCard(j, state.tab)).join("")}</div>` : ""}</details>`;
+}
+
 // the same results grouped by employer
 function companiesView(list, r) {
   const other = state.tab === "match" ? "needs_verification" : "match";
@@ -300,18 +365,11 @@ function companiesView(list, r) {
   $("#search-pages").hidden = pages < 2; $("#page-previous").disabled = state.page === 1; $("#page-next").disabled = state.page === pages;
   $("#page-position").textContent = "Page " + state.page + " of " + pages;
   $("#tab-help").textContent = `${rows.length} employer${rows.length > 1 ? "s" : ""}, ${r[state.tab].length} postings.`;
-  const when = j => j.deadline ? `closes ${fmtShort(j.deadline)}` : j.opens_at ? `opens ${fmtShort(j.opens_at)}` : "no date stated";
   list.innerHTML = rows.slice((state.page - 1) * 50, state.page * 50).map(([k, jobs]) => {
-    if (jobs.length === 1) return jobCard(jobs[0], state.tab);
     const also = r[other].filter(j => coKey(j.company) === k).length;
     const mine = state.apps.filter(a => coKey(a.company) === k).length;
-    const counts = state.tab === "match" ? `${jobs.length} matching postings${also ? ` · ${also} to verify` : ""}`
-      : `${jobs.length} to verify${also ? ` · ${also} matching` : ""}`;
-    const first = state.coSort === "deadline" ? [...jobs].sort((a, b) => nearest([a]).localeCompare(nearest([b]))) : jobs;
-    return `<details class="app-co co-group" data-co="${esc(k)}" ${state.openCos.has(k) ? "open" : ""}><summary>
-      <span class="co-head"><b>${esc(jobs[0].company)}</b><span class="muted">${counts}${mine ? ` · ${mine} application${mine > 1 ? "s" : ""}` : ""}</span></span>
-      <span class="co-preview">${first.slice(0, 2).map(j => `${esc(j.title)} (${esc(when(j))})`).join("<br>")}</span>
-      <span class="co-open">Show or hide ${jobs.length} postings</span></summary>${jobs.map(j => jobCard(j, state.tab)).join("")}</details>`;
+    const ordered = state.coSort === "deadline" ? [...jobs].sort((a, b) => nearest([a]).localeCompare(nearest([b]))) : jobs;
+    return companyCard(k, ordered, also, mine);
   }).join("");
 }
 
@@ -343,9 +401,13 @@ function filterChips() {
   for (const id of ["#f-count", "#f-count-m"]) { $(id).textContent = chips.length; $(id).classList.toggle("on", chips.length > 0); }
   const box = $("#active-chips");
   box.hidden = !chips.length;
-  box.innerHTML = chips.map((c, i) => `<span class="chip">${esc(c.label)}<button type="button" data-chip="${i}" aria-label="Remove ${esc(c.label)}">${IC.x}</button></span>`).join("")
+  const extra = chips.length - CHIPS_SHOWN;            // the rest fold away behind "+N more"
+  box.classList.toggle("folded", extra > 1 && !state.chipsOpen);
+  box.innerHTML = chips.map((c, i) => `<span class="chip${extra > 1 && i >= CHIPS_SHOWN ? " over" : ""}">${esc(c.label)}<button type="button" data-chip="${i}" aria-label="Remove ${esc(c.label)}">${IC.x}</button></span>`).join("")
+    + (extra > 1 ? `<button type="button" class="chip chip-more" data-act="chips" aria-expanded="${!!state.chipsOpen}">${state.chipsOpen ? "Show fewer" : `+${extra} more`}</button>` : "")
     + (chips.length ? `<button type="button" class="link-btn" data-act="clear">Clear all filters</button>` : "");
 }
+const CHIPS_SHOWN = 4;
 
 // placeholder cards with the same shape as real ones, so the page doesn't jump when results arrive
 const skeletonRows = n => Array.from({ length: n }, () => `<div class="job skel-card" aria-hidden="true"><div class="avatar skel-box"></div>
@@ -912,6 +974,7 @@ $("#active-chips").addEventListener("click", e => {
 document.addEventListener("click", e => {             // buttons inside empty states and the chip row
   const a = e.target.closest("[data-act]"); if (!a) return;
   if (a.dataset.act === "clear") saveFilters({ preset: "none" });
+  if (a.dataset.act === "chips") { state.chipsOpen = !state.chipsOpen; localStorage.setItem("ir.chips", state.chipsOpen ? "open" : ""); filterChips(); $(".chip-more")?.focus(); }
   if (a.dataset.act === "reference") runSearch(undefined, false, true);
   if (a.dataset.act === "verify") { state.tab = "needs_verification"; state.page = 1; render(); }
 });
@@ -957,9 +1020,21 @@ for (const radio of document.querySelectorAll("[name=viewby]")) radio.addEventLi
 });
 $("#co-sort").addEventListener("change", e => { state.coSort = e.target.value; localStorage.setItem("ir.cosort", state.coSort); state.page = 1; render(); });
 $("#list").addEventListener("toggle", e => {         // remember which employers are expanded
-  const k = e.target.dataset?.co; if (k === undefined) return;
-  if (e.target.open) state.openCos.add(k); else state.openCos.delete(k);
+  const k = e.target.dataset?.co; if (k === undefined || e.target.open === state.openCos.has(k)) return;
+  if (e.target.open) state.openCos.add(k); else { state.openCos.delete(k); state.coArea.delete(k); }
+  redrawCompany(k);
 }, true);
+function redrawCompany(k, focus = "summary") {
+  render(true);
+  $(`.co-card[data-co="${CSS.escape(k)}"] ${focus}`)?.focus();
+}
+$("#list").addEventListener("click", e => {
+  const b = e.target.closest("[data-co-area]"); if (!b) return;
+  e.preventDefault();
+  const k = b.closest("[data-co]").dataset.co, area = b.dataset.coArea;
+  if (state.coArea.get(k) === area) state.coArea.delete(k); else { state.coArea.set(k, area); state.openCos.add(k); }
+  redrawCompany(k, `[data-co-area="${CSS.escape(area)}"]`);
+});
 
 $("#kw-box").addEventListener("click", async e => {       // drop the filters read from the search words
   if (e.target.id !== "kw-intent-drop" || !state.results.candidate_ids) return;
