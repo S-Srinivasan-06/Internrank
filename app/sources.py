@@ -106,7 +106,8 @@ def from_lever(data: list, company: str) -> list[dict]:
         text = "\n".join(x for x in [head, j.get("descriptionPlain", ""), lists, j.get("additionalPlain", "")] if x)
         mode = MODE.get((j.get("workplaceType") or "").lower())
         locs = c.get("allLocations") or [c.get("location") or ""]
-        st = {"mode": mode, "country": j.get("country"), "location_field": "Lever field location: " + ", ".join(locs)}
+        st = {"mode": mode, "country": j.get("country"), "locations": locs,
+              "location_field": "Lever field location: " + ", ".join(locs)}
         if mode == "remote":
             st["remote_countries"] = _remote_countries(locs)
         if sal.get("min") and LEVER_PERIOD.get(sal.get("interval")):
@@ -139,6 +140,7 @@ def from_greenhouse(data: dict, company: str) -> list[dict]:
         st = {"deadline": dl, "deadline_field": "Greenhouse field application_deadline"} if dl else {}
         if country := _location_country((j.get("location") or {}).get("name", "")):
             st["country"] = country
+        st["locations"] = [(j.get("location") or {}).get("name", "")]
         out.append({"title": j.get("title", ""), "company": j.get("company_name") or company,
                     "url": j.get("absolute_url", ""), "text": head + "\n" + strip_html(j.get("content")), "commitment": "",
                     "structured": st})
@@ -160,7 +162,8 @@ def from_ashby(data: dict, company: str) -> list[dict]:
         # workplaceType wins: live boards send isRemote=true on Hybrid jobs too (616 of 616 on OpenAI's, 4 Dec 2026)
         mode = MODE.get((j.get("workplaceType") or "").lower()) or ("remote" if j.get("isRemote") else None)
         addr = ((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry")
-        st = {"mode": mode, "country": country_code(addr), "location_field": "Ashby field location: " + ", ".join(l for l in locs if l)}
+        st = {"mode": mode, "country": country_code(addr), "locations": [l for l in locs if l],
+              "location_field": "Ashby field location: " + ", ".join(l for l in locs if l)}
         if mode == "remote":
             st["remote_countries"] = _remote_countries([l for l in locs if l])
         for comp in (j.get("compensation") or {}).get("summaryComponents") or []:

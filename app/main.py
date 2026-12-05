@@ -13,7 +13,7 @@ from time import perf_counter
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -68,7 +68,7 @@ app.add_middleware(observe.RequestContext)                 # outermost: request 
 
 
 HOSTED_ROUTES = {("GET", "/healthz"), ("GET", "/api/status"), ("GET", "/api/filters"),
-                 ("GET", "/api/admin/analytics"), ("GET", "/api/query-catalog"), ("GET", "/api/sources/health"),
+                 ("GET", "/api/admin/analytics"), ("GET", "/api/query-catalog"), ("GET", "/api/locations"), ("GET", "/api/sources/health"),
                  ("POST", "/api/search"), ("POST", "/api/chat"),
                  ("POST", "/api/cron/refresh"), ("POST", "/api/cron/embed")}
 HOSTED_PREFIXES = ("/api/job/",)
@@ -220,6 +220,9 @@ class FiltersIn(BaseModel):
     open_only: bool | None = None
     my_batch: bool | None = None
     strict: bool | None = None
+    countries: list[Annotated[str, Field(max_length=3)]] | None = Field(None, max_length=60)
+    places: list[Annotated[str, Field(max_length=60)]] | None = Field(None, max_length=60)
+    opens_within_days: int | None = Field(None, ge=0, le=730)
     work_mode: Literal["any", "remote", "onsite", "hybrid", "in_person"] | list[Literal["remote", "onsite", "hybrid", "in_person"]] | None = None
     role_type: Literal["any", "engineering", "research"] | list[Literal["engineering", "research"]] | None = None
     country: Literal["any", "india", "outside_india"] | None = None
@@ -248,8 +251,17 @@ def card(it: dict) -> dict:
         "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
         "fit": it.get("fit"), "gone_at": it.get("gone_at"),
         "published_at": f.get("published_at"), "opens_at": f.get("opens_at"),
+        "countries": filters.countries_of(f), "places": f["location"].get("places") or [],
         "reference_lead": f.get("reference_lead", False),
         "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass" and c.get("active", True)]}
+
+
+@app.get("/api/locations")
+def locations():
+    """Every country and city in the job list with its posting count, so the filter can offer them before a search."""
+    jobindex.INDEX.ensure()
+    out = filters.facets([(c, False) for c in jobindex.INDEX.cards], {}, engine.today_ist())
+    return {"countries": out["countries"], "places": out["places"]}
 
 
 @app.get("/api/filters")
@@ -692,7 +704,8 @@ def _reference_list(body):
         res = engine.search(temp, ReferenceJobs(), [], f)
     finally:
         temp.db.close()
-    return {"keywords": [], "browse": True, "expansion_source": "reference", "from_query": {}, "warnings": [],
+    return {"facets": res.get("facets"),
+            "keywords": [], "browse": True, "expansion_source": "reference", "from_query": {}, "warnings": [],
             "sort_used": f["sort"],
             "page": 1, "page_size": 50, "candidate_ids": [],
             "totals": {k: len(res[k]) for k in ("match", "needs_verification", "rejected")}, **_ranked(res)}

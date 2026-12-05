@@ -761,6 +761,8 @@ def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dic
                                   "snippet", "internship", "role_type", "first_seen")}
     out["gone_at"] = c.get("gone_at")
     out["opens_at"] = (c.get("facts") or {}).get("opens_at")
+    loc = (c.get("facts") or {}).get("location") or {}
+    out["countries"], out["places"] = loc.get("countries") or [], loc.get("places") or []
     if ev:
         out["status"] = ev["status"]
         out["reasons"] = [{"rule": x["rule"], "result": x["result"], "detail": x["detail"]}
@@ -831,10 +833,11 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     if cached:
         remember(query, cached, exp, qvec, hits, rechecked)
     timings["cache"] = cached["how"] if cached else "edited"
-    results, rejected, filtered_out = [], [], 0
+    results, rejected, filtered_out, entries = [], [], 0, []
     for c, why in hits:
-        ev = filters.settle(evaluate(c, prefs, profile), *filters.classify(c, prefs, today=engine.today_ist()),
-                            filters.merge(prefs)["strict"])
+        base = evaluate(c, prefs, profile)
+        entries.append((c, base["status"] == "rejected"))
+        ev = filters.settle(base, *filters.classify(c, prefs, today=engine.today_ist()), filters.merge(prefs)["strict"])
         if ev["status"] == "rejected":
             filtered_out += 1
             if keep_rejected and ev["status"] == "rejected":
@@ -862,6 +865,7 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     return {"query": query, "keywords": terms, "browse": False, "rejected": rejected, "understood_by": exp.get("model") if exp["source"] == "llm" else "rules",
             "from_query": from_query, "total": len(results), "page": page, "page_size": page_size,
             "results": results[start:start + page_size], "filtered_out": filtered_out, "timings_ms": timings,
+            "facets": filters.facets(entries, prefs, engine.today_ist()),
             "totals": {"match": sum(r["status"] == "match" for r in results),       # counted before any cut
                        "needs_verification": sum(r["status"] == "needs_verification" for r in results),
                        "rejected": filtered_out},
@@ -904,10 +908,11 @@ def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
     t0 = time.perf_counter()
     INDEX.ensure()
     prefs = filters.merge(prefs_in)
-    rows, hidden = [], 0
+    rows, hidden, entries = [], 0, []
     for c in INDEX.cards:
-        ev = filters.settle(evaluate(c, prefs, profile), *filters.classify(c, prefs, today=engine.today_ist()),
-                            prefs["strict"])
+        base = evaluate(c, prefs, profile)
+        entries.append((c, base["status"] == "rejected"))
+        ev = filters.settle(base, *filters.classify(c, prefs, today=engine.today_ist()), prefs["strict"])
         if ev["status"] == "rejected":
             hidden += 1
             continue
@@ -916,7 +921,8 @@ def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
                              "".join(chr(255 - ord(ch)) for ch in str(x.get("published_at") or x.get("first_seen") or ""))))
     meta = INDEX.meta or {}
     start = (page - 1) * page_size
-    return {"query": "", "keywords": [], "browse": True, "understood_by": None, "from_query": {}, "total": len(rows), "page": page,
+    return {"facets": filters.facets(entries, prefs, engine.today_ist()),
+            "query": "", "keywords": [], "browse": True, "understood_by": None, "from_query": {}, "total": len(rows), "page": page,
             "page_size": page_size, "results": rows[start:start + page_size], "filtered_out": hidden,
             "timings_ms": {"total": round((time.perf_counter() - t0) * 1000)}, "semantic": False,
             "index": {"built_at": meta.get("built_at"), "jobs": len(INDEX.cards)}}

@@ -53,6 +53,7 @@ def search(store, body, profile) -> dict:
             "semantic": res["semantic"], "timings_ms": res["timings_ms"], "index": res["index"],
             "warnings": [f"{failed} job source(s) did not answer at the last refresh"] if failed else [],
             "page": 1, "page_size": 50, "demo_mode": False,
+            "facets": res.get("facets"),
             "totals": res.get("totals") or {"match": len(match), "needs_verification": len(verify),
                                              "rejected": len(rejected)},
             "found": res["total"],

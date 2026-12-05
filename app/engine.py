@@ -145,6 +145,7 @@ def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) 
             it["eval"] = rules.evaluate(it["facts"], store.overrides(it["canonical_url"]), profile, p)
             it["status"] = it["eval"]["status"]
     rejected = [i for i in items if i["status"] == "rejected"]
+    facets = filters.facets([(i, i["status"] == "rejected") for i in items], p, today_ist())
     kept, fits, dropped = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
     rejected += dropped                       # counted under Filtered out, so the three totals add up
     query = fts_query(keywords)
@@ -166,6 +167,7 @@ def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) 
         out[k].sort(key=lambda x: x["facts"].get("published_at") or x["facts"].get("opens_at") or x["first_seen"], reverse=True)
         out[k].sort(key=lambda x: (key(x), x["score"]))
     out["rejected"] = rejected
+    out["facets"] = facets
     return out
 
 

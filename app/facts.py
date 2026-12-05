@@ -7,7 +7,7 @@ most facts unknown, which is why they land in "Needs verification".
 import re
 from datetime import date, timedelta
 
-from . import config
+from . import config, places
 
 CUR = [  # (regex, code)
     (r"₹|\bINR\b|\bRs\.?(?=\s?\d)", "INR"), (r"US\$|\bUSD\b|\$", "USD"), (r"€|\bEUR\b", "EUR"),
@@ -126,7 +126,8 @@ def parse_location(text: str) -> dict:
         if re.search(pat, low):
             country = code
             break
-    return {"mode": mode, "remote_allowed": allowed, "country": country, "evidence": ev}
+    return {"mode": mode, "remote_allowed": allowed, "country": country, "evidence": ev,
+            "countries": [country] if country else [], "places": []}
 
 
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
@@ -382,10 +383,18 @@ def apply_structured(f: dict, s: dict | None, today: date) -> dict:
         f["pay"] = {"status": "known", "monthly_inr": monthly, "currency": p["currency"], "min": p["amount"],
                     "evidence": f"{p['field']}: {p['currency']} {p['amount']:,.0f} per {p['period']}", "structured": True}
     loc = f["location"]
+    if s.get("locations"):
+        named = places.parse(s["locations"])          # the board's own location field beats words in the body
+        if named["countries"]:
+            loc["countries"], loc["places"] = named["countries"], named["places"]
+            if loc.get("country") not in named["countries"]:
+                loc["country"] = named["countries"][0]
     if s.get("mode"):
         loc["mode"] = s["mode"]
     if s.get("country") and loc["mode"] != "remote":
         loc["country"] = s["country"]
+        if not loc.get("countries"):
+            loc["countries"] = [s["country"]]
     if loc["mode"] == "remote" and s.get("remote_countries") and loc.get("remote_allowed") is None:
         loc["remote_allowed"] = sorted(s["remote_countries"])
         loc["evidence"] = s.get("location_field")

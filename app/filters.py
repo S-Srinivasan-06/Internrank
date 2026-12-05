@@ -14,6 +14,7 @@ ingest all use the same ones. ORIGINAL_RULES is the old fixed rule set, availabl
 from __future__ import annotations
 
 import re
+from . import places
 from datetime import date, timedelta
 
 from . import config
@@ -26,6 +27,9 @@ DEFAULTS: dict = {
     "open_only": False, "my_batch": False, "strict": False,
     # plain filters
     "work_mode": "any",            # any | remote | onsite | hybrid | in_person
+    "countries": [],               # ISO codes; any of them
+    "places": [],                  # "City|CC"; a city refines only its own country
+    "opens_within_days": 0,        # applications open in the next N days
     "role_type": "any",            # any | engineering | research
     "country": "any",              # any | india | outside_india
     "source_types": [],            # subset of direct, ats, university, aggregator; empty = all
@@ -79,11 +83,13 @@ def merge(prefs: dict | None) -> dict:
         elif isinstance(d, int):
             ok = isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10_000_000
         elif isinstance(d, list):
-            ok = isinstance(v, list) and all(isinstance(x, str) for x in v)
+            ok = isinstance(v, list) and len(v) <= 60 and all(isinstance(x, str) and len(x) <= 60 for x in v)
         else:
             ok = isinstance(v, str) and len(v) <= 500
         if ok:
             out[k] = v
+    if out["country"] == "india" and not out["countries"] and not out["places"]:    # saved before the country list
+        out["countries"], out["country"] = ["IN"], "any"
     return out
 
 
@@ -115,6 +121,78 @@ def chosen(value) -> set[str]:
     return {v for v in vals if isinstance(v, str) and v and v != "any"}
 
 
+EU = {"AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU",
+      "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"}
+
+
+def countries_of(f: dict) -> list[str]:
+    loc = f["location"]
+    return loc.get("countries") or ([loc["country"]] if loc.get("country") else [])
+
+
+def _location(f: dict, countries: list[str], chosen_places: list[str]) -> tuple[str, str] | None:
+    """The two-level location choice: any chosen country; a chosen city narrows only its own country. A remote role
+    counts for a country it allows (cities don't narrow it: it can be done from any of them). Returns None (passes),
+    ("fail", why) or ("unknown", why)."""
+    loc = f["location"]
+    narrowed: dict[str, set] = {}
+    for key in chosen_places:
+        city, _, code = key.partition("|")
+        narrowed.setdefault(code, set()).add(city.lower())
+    wanted = set(countries) | set(narrowed)
+    wanted_names = ", ".join(sorted(places.name_of(c) for c in wanted))
+    here = countries_of(f)
+    if loc["mode"] == "remote":
+        allowed = set(loc.get("remote_allowed") or [])
+        if "*" in allowed or (allowed | set(here)) & wanted or ("EU" in allowed and wanted & EU):
+            return None
+        if not allowed and not here:
+            return "unknown", f"Which countries this remote role allows is not stated (you chose {wanted_names})"
+        return "fail", f"Remote, but not open to {wanted_names}."
+    if not here:
+        return "unknown", f"Country not stated (you chose {wanted_names})"
+    cities = loc.get("places") or []
+    if any(c in countries and c not in narrowed for c in here):
+        return None
+    if any(p["city"].lower() in narrowed.get(p["country"], ()) for p in cities):
+        return None
+    if any(c in narrowed and not any(p["country"] == c for p in cities) for c in here):
+        return "unknown", "City not stated"
+    where = ", ".join([p["city"] for p in cities] or [places.name_of(c) for c in here])
+    return "fail", f"In {where}, not a place you chose."
+
+
+def facets(entries, prefs: dict, today: date | None = None) -> dict:
+    """For each option, how many postings pass everything except that option's own group: what picking it would
+    show. `entries` are (item, rejected_by_a_rule)."""
+    groups = {"work_mode": {"Work mode"}, "role_type": {"Role"}, "location": {"Location"}}
+    modes, roles, nations, cities, worldwide = {}, {}, {}, {}, 0
+    for item, rule_rejected in entries:
+        if rule_rejected:
+            continue
+        failed = {x["rule"] for x in classify(item, prefs, today=today)[0]}
+        f = item["facts"]
+        mode = f["location"]["mode"]
+        if failed <= groups["work_mode"] and mode:
+            modes[mode] = modes.get(mode, 0) + 1
+        if failed <= groups["role_type"]:
+            roles[f["role_type"]] = roles.get(f["role_type"], 0) + 1
+        if failed <= groups["location"]:
+            allowed = set(f["location"].get("remote_allowed") or []) if mode == "remote" else set()
+            if "*" in allowed:
+                worldwide += 1
+            for code in (set(countries_of(f)) | allowed) - {"*", "EU"}:
+                nations[code] = nations.get(code, 0) + 1
+            for p in (f["location"].get("places") or []) if mode != "remote" else []:
+                key = f"{p['city']}|{p['country']}"
+                cities[key] = cities.get(key, 0) + 1
+    return {"work_mode": modes, "role_type": roles,
+            "countries": [{"code": c, "name": places.name_of(c), "n": n + worldwide}
+                          for c, n in sorted(nations.items(), key=lambda x: (-x[1], x[0]))],
+            "places": [{"key": k, "city": k.split("|")[0], "country": k.split("|")[1], "n": n}
+                       for k, n in sorted(cities.items(), key=lambda x: (-x[1], x[0]))]}
+
+
 def classify(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int | None = None,
              today: date | None = None) -> tuple[list[dict], list[dict]]:
     """Every active plain filter against one listing: (fails, unknowns), each a list of
@@ -142,9 +220,14 @@ def classify(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: i
         fail("Role", f"{f['role_type'].title()} role, not {' or '.join(sorted(roles))}.")
     country = f["location"].get("country")
     remote_ok = f["location"].get("remote_allowed") or []
-    in_india = country == "IN" or (mode == "remote" and ("IN" in remote_ok or "*" in remote_ok))
+    countries = countries_of(f)
+    in_india = ("IN" in countries and mode != "remote") or (mode == "remote" and ("IN" in remote_ok or "*" in remote_ok))
+    if p["countries"] or p["places"]:
+        found = _location(f, p["countries"], p["places"])
+        if found:
+            (fail if found[0] == "fail" else unsure)("Location", found[1])
     if p["country"] == "india" and not in_india:
-        if country is None and mode != "remote":
+        if not countries and mode != "remote":
             unsure("Where", "Country not stated")
         else:
             fail("Where", "Not in India.")
@@ -177,6 +260,11 @@ def classify(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: i
             unsure("Opening", "Opening date not stated")
         elif (opened > today) != (p["opening"] == "upcoming"):
             fail("Opening", "Opens later." if opened > today else "Already open.")
+    if p["opens_within_days"]:
+        if not opened:
+            unsure("Opening", "Opening date not stated")
+        elif not today < opened <= today + timedelta(days=p["opens_within_days"]):
+            fail("Opening", "Already open." if opened <= today else f"Opens after {p['opens_within_days']} days.")
     if p["open_only"] and opened and opened > today:
         fail("Still open", "Applications haven't opened yet.")
     company = (item.get("company") or "").lower()

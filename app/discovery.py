@@ -57,6 +57,8 @@ def _lead(source, title, company, url, text, *, kind="", location="", remote=Fal
     body = "\n".join(filter(None, lines))
     structured = {"mode": "remote", "remote_countries": _remote_countries([location]),
                   "location_field": f"{source} location: {location or 'remote'}"} if remote else {}
+    if location:
+        structured["locations"] = [location]
     return {"title": title, "company": company, "url": url, "text": body, "source": source,
             "snippet": body[:220], "internship": bool(INTERN_RE.search(title) or INTERN_RE.search(kind)), "structured": structured, "published_at": published_at(posted)}
 
