@@ -1421,7 +1421,7 @@ state.catalogQueries = [];
 function drawSuggestions() {
   const typed = $("#q").value.trim().toLowerCase();
   const words = typed.split(/\s+/).filter(Boolean);
-  const list = (words.length ? state.catalogQueries.filter(q => words.every(w => q.toLowerCase().includes(w))) : state.catalogQueries).slice(0, 12);
+  const list = (words.length ? state.catalogQueries.filter(q => words.every(w => q.toLowerCase().includes(w))) : state.catalogQueries);      // every suggestion; the list scrolls
   $("#sp-suggest").innerHTML = list.length ? list.map(q => `<button type="button" class="chip sp-pick">${esc(q)}</button>`).join("")
     : `<span class="fine">No suggestion matches. Press Enter to search your words.</span>`;
 }
