@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import sys
 import threading
@@ -114,7 +115,9 @@ def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
     return text
 
 
-EMBED_MODEL = "gemini-embedding-001"
+# gemini-embedding-001's free tier (1000 texts a day) ran out during the first backfill; embedding-2 has its own.
+# Vectors from different models can't be compared, so the index re-embeds when this changes.
+EMBED_MODEL = os.getenv("EMBED_MODEL", "").strip() or "gemini-embedding-2"
 EMBED_DIMS = 256
 
 

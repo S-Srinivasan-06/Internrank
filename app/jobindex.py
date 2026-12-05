@@ -24,8 +24,9 @@ import logging
 import sqlite3
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -44,10 +45,11 @@ if config.HOSTED:                       # serverless: only /tmp is writable
 STALE_SECONDS = 15 * 60
 FETCH_DEADLINE = 45          # seconds for the whole refresh fan-out
 VERSION_CHECK_SECONDS = 20
-SEMANTIC_FLOOR = 0.50        # cosine below this never enters results on meaning alone (calibrated on live data)
+SEMANTIC_FLOOR = 0.55        # cosine below this never enters results on meaning alone (calibrated on live data)
 RRF_K = 60
+ROLLING_FEEDS, ROLLING_DAYS = {"Arbeitnow"}, 14      # only returns its newest 300 postings
 # embedding similarities of unrelated internships still sit near 0.7, so meaning alone counts only for the closest few
-SEM_TOP, SEM_GAP, SEM_MIN, TOP_BM25 = 40, 0.07, 0.70, 25
+SEM_TOP, SEM_GAP, SEM_MIN, TOP_BM25 = 40, 0.05, 0.74, 25   # calibrated on gemini-embedding-2
 
 # Boards the shared index reads (checked live on 5 Dec 2026: each answered with at least one internship).
 INDEX_BOARDS = [
@@ -262,7 +264,7 @@ def build_row(lead: dict, today) -> dict:
     # keyword search reads most of the posting; the embedding (and so its hash) only the opening
     head = f"{lead['title']}\n{card['company']}\n{text[:1500]}"
     return {"id": card["id"], "card": card, "search_text": f"{lead['title']}\n{card['company']}\n{text[:6000]}",
-            "body": text[:20000], "content_hash": hashlib.sha1(head.encode()).hexdigest()[:16]}
+            "body": text[:20000], "content_hash": hashlib.sha1(f"{llm.EMBED_MODEL}|{head}".encode()).hexdigest()[:16]}
 
 
 def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
@@ -288,7 +290,8 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
         r["last_seen"] = started
         r["embedding"] = o["embedding"] if o and o["content_hash"] == r["content_hash"] else None
     need = [r for r in rows.values() if not r["embedding"]]
-    need.sort(key=lambda r: (not r["card"].get("internship", True), str(r["card"].get("published_at") or "")), reverse=False)
+    need.sort(key=lambda r: str(r["card"].get("published_at") or ""), reverse=True)       # newest first,
+    need.sort(key=lambda r: not r["card"].get("internship", True))                          # internships before the rest
     batch = need[:embed_limit]
     vecs = llm.embed([r["search_text"] for r in batch]) if batch else []
     for i, r in enumerate(batch):
@@ -300,13 +303,17 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
     def src_ok(card):
         return card["source"] in ok_sources or (card["source"] in ("Remotive", "Arbeitnow", "Jobicy", "Hacker News")
                                                 and card["source"] in ok_sources)
-    gone = [i for i, r in old.items() if i not in rows and not r.get("gone_at") and src_ok(r["card"])]
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=ROLLING_DAYS)).isoformat(timespec="seconds")
+    def scrolled_off(r):     # a "latest N" feed dropping an item says nothing until the item is old
+        return r["card"]["source"] in ROLLING_FEEDS and str(r.get("first_seen") or "") > cutoff
+    gone = [i for i, r in old.items() if i not in rows and not r.get("gone_at") and src_ok(r["card"]) and not scrolled_off(r)]
     back = [i for i, r in old.items() if i in rows and r.get("gone_at")]
     seen = []
     meta = {"version": int(time.time() * 1000), "built_at": started, "seen": seen,
             "stats": {"postings": len(rows), "written": len(new_or_changed), "embedded_now": len(vecs or []),
                       "awaiting_embedding": len(need) - len(vecs or []),
-                      "taken_down": len(gone), "fetch_seconds": fetch_s, "sources": report}}
+                      "taken_down": len(gone), "taken_down_by_source": dict(Counter(old[i]["card"]["source"] for i in gone)),
+                      "embed_error": llm.status()["last_error"] if batch and not vecs else None, "fetch_seconds": fetch_s, "sources": report}}
     st.save(new_or_changed, gone, back, meta)
     INDEX.invalidate()
     log.info("index refreshed", extra={k: v for k, v in meta["stats"].items() if k != "sources"})

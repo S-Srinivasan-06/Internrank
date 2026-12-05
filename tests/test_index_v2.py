@@ -144,3 +144,12 @@ def test_summer_start_year_is_general():
         return [c for c in ev["checks"] if c["rule"] == "Summer start"][0]["result"], ev["status"]
     assert check(2028) == ("pass", "match") and check(2027) == ("fail", "rejected")
     assert filters.merge({"summer_2027": True})["summer_year"] == facts.next_summer()      # old saved preference
+
+
+def test_a_rolling_feed_dropping_a_posting_does_not_mark_it_taken_down(monkeypatch, tmp_path):
+    item = lead(5, "Data Intern", source="Arbeitnow")
+    build(monkeypatch, tmp_path, [("Arbeitnow", lambda: [item])])
+    assert build(monkeypatch, tmp_path, [("Arbeitnow", lambda: [])])["taken_down"] == 0      # just scrolled off
+    st = jobindex.store()
+    st.db.execute("UPDATE job_index SET first_seen='2020-01-01T00:00:00+00:00'"); st.db.commit()
+    assert build(monkeypatch, tmp_path, [("Arbeitnow", lambda: [])])["taken_down"] == 1      # old by now
