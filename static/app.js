@@ -952,10 +952,21 @@ async function preview() {
     button.textContent = m ? `Show ${m} match${m > 1 ? "es" : ""}${v ? ` · ${v} to verify` : ""}` : v ? `Review ${v} lead${v > 1 ? "s" : ""}` : "Nothing matches these";
   } catch { if (id === previewRequest) button.textContent = "Apply filters"; }
 }
-$("#f-toggle").addEventListener("click", () => {
-  if (narrow()) return openSheet();
-  const open = !$(".layout").classList.toggle("filters-hidden"); $("#f-toggle").setAttribute("aria-expanded", open);
-});
+// on wide screens the filter panel collapses like a sidebar and stays that way; narrow screens use the sheet instead
+let panelHidden = localStorage.getItem("ir.fhidden") === "1";
+function syncPanel() {
+  $(".layout").classList.toggle("filters-hidden", panelHidden);
+  $(".sidebar").inert = panelHidden && !narrow();
+  $("#f-toggle").setAttribute("aria-expanded", String(narrow() ? !!state.draft : !panelHidden));
+}
+function setPanel(hidden) {
+  panelHidden = hidden; localStorage.setItem("ir.fhidden", hidden ? "1" : ""); syncPanel();
+  $(hidden ? "#f-toggle" : "#f-hide").focus({ preventScroll: true });
+}
+matchMedia("(max-width:860px)").addEventListener("change", syncPanel);
+syncPanel();
+$("#f-hide").addEventListener("click", () => setPanel(true));
+$("#f-toggle").addEventListener("click", () => narrow() ? openSheet() : setPanel(false));
 $("#f-cancel").addEventListener("click", closeSheet);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && state.draft) closeSheet(); });
 window.addEventListener("resize", () => { if (state.draft && !narrow()) closeSheet(); });
@@ -1427,7 +1438,7 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
     document.querySelectorAll("[data-local-only]").forEach(el => { el.hidden = true; });
   }
   syncAccountButtons();
-  $("#f-toggle").setAttribute("aria-expanded", String(!narrow()));
+  syncPanel();
   $("#fx-note").textContent = "Foreign pay converted at " + s.fx_note.replace("; edit app/config.py.", ".").replace(/^Approximate fixed rates/i, "fixed rates");
   $("#resume-ai-row").hidden = !s.llm;
   if (s.resume_vision) {

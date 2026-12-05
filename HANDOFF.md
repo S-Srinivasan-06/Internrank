@@ -342,3 +342,4 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - Codex: Removed the personal eligibility preset from the filter form, API and default rule evaluation.
 - 2026-12-05 Claude Code: reviewed Codex's edits. Fixed: the local app had lost Ask and AI search (no accounts means never signed in); a signed-out search made signed-in users wait 30 minutes for the AI reading and could overwrite it in the shared cache. Open: the hourly refresh may exceed free-plan data and embedding limits.
 - 2026-12-05 Claude Code: wider layout (postings in two columns on wide screens), Companies view as cards tagged by the role areas read from titles, selected filter tags fold after four. Not deployed.
+- 2026-12-05 Claude Code: on wide screens the filter panel collapses like a sidebar and is remembered; postings add columns to fill the space. Fixed unreadable near-deadline tags and cramped filter counts. Not deployed.
