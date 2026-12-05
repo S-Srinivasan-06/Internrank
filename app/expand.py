@@ -144,7 +144,9 @@ def expand(query: str, use_llm: bool = True, client=None) -> dict:
         u = llm_understand(query, client)
         if u:
             from . import llm
-            return {"keywords": u["keywords"], "source": "llm", "model": llm.model(), "llm_filters": u["filters"]}
+            # the rules' synonyms stay in: a model that only paraphrases ("quantum physicist") must not lose "physics intern"
+            return {"keywords": _dedupe(u["keywords"] + local_expand(query))[:MAX_KEYWORDS], "source": "llm",
+                    "model": llm.model(), "llm_filters": u["filters"]}
     return {"keywords": local_expand(query), "source": "synonym_map", "llm_filters": {}}
 
 
