@@ -4,6 +4,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
+from eval.eligibility_fixture import BENCHMARK_FILTERS
 from app import config, engine, facts, filters, ingest, main, rules
 from app.store import Store
 
@@ -14,7 +15,7 @@ FIX = {f["id"]: f for f in json.load(open("app/fixtures/listings.json", encoding
 @pytest.fixture
 def api(monkeypatch):
     st = Store(":memory:")
-    st.set_setting("filters", filters.ORIGINAL_RULES)   # these tests check rule outcomes
+    st.set_setting("filters", BENCHMARK_FILTERS)   # these tests check rule outcomes
     monkeypatch.setattr(main, "store", st)
     monkeypatch.setattr(config, "INGEST_TOKEN", TOKEN)
     return TestClient(main.app), st
@@ -93,13 +94,13 @@ def test_same_pipeline_as_search(api):
     today = engine.today_ist()
     for fid in fids:
         f = FIX[fid]
-        expected = rules.evaluate(facts.extract(f["title"], f["text"], today))["status"]
+        expected = rules.evaluate(facts.extract(f["title"], f["text"], today), prefs=BENCHMARK_FILTERS)["status"]
         row = st.db.execute("SELECT status, source FROM listings WHERE url=?", (f["url"],)).fetchone()
         assert row["status"] == expected, fid
         assert row["source"] == "agent:dots"
     shown = {m["url"] for m in body["new_matches"]}
     assert shown == {FIX[f]["url"] for f in fids
-                     if rules.evaluate(facts.extract(FIX[f]["title"], FIX[f]["text"], today))["status"] != "rejected"}
+                     if rules.evaluate(facts.extract(FIX[f]["title"], FIX[f]["text"], today), prefs=BENCHMARK_FILTERS)["status"] != "rejected"}
     assert sum(body["statuses"].values()) == 5
 
 

@@ -35,8 +35,12 @@ def _save_locally(store, cards: list[dict], prefs: dict, profile) -> list[dict]:
 def search(store, body, profile) -> dict:
     sent = dict(body.filters or {})
     prefs = sent if config.HOSTED else engine.prefs_of(store) | sent
-    res = jobindex.search(body.query, prefs, profile=profile, page_size=300, use_llm=body.use_llm,
-                          keywords_override=body.keywords, ignore_intent=body.ignore_intent, keep_rejected=True)
+    if body.query.strip() or body.keywords:
+        res = jobindex.search(body.query, prefs, profile=profile, page_size=300, use_llm=body.use_llm,
+                              keywords_override=body.keywords, ignore_intent=body.ignore_intent, keep_rejected=True)
+    else:
+        res = jobindex.browse(prefs, profile=profile, page_size=300)
+        res["semantic"] = False
     found = [_card(c) for c in res["results"]]
     rejected = [_card(c) for c in res.get("rejected", [])][:100]
     if not config.HOSTED:

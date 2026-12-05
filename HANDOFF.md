@@ -335,3 +335,8 @@ the ETH letter, and any ECG work (none found, so none claimed).
   beside results with a fixed contract, two-level location filter (countries, then cities; `app/places.py`), option
   counts, timing shortcuts, Companies view, mobile filter sheet, Applied tick and Applications tab, account sync
   (needs `supabase/migrations/20261205180000_account_applications.sql` run once; signed-in sync not yet tried live).
+
+- Checklist 1 (open): support global, cross-discipline discovery, regional preferences, native pay, and representative source coverage across commerce, science, arts and other fields.
+- Codex: integrated reference seeds into hourly index refresh, updated default browse, availability controls, pay and Ask behavior.
+
+- Codex: Removed the personal eligibility preset from the filter form, API and default rule evaluation.

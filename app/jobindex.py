@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOCAL_DB = ROOT / "data" / "jobindex.db"
 if config.HOSTED:                       # serverless: only /tmp is writable
     LOCAL_DB = Path("/tmp/internrank/jobindex.db")
-STALE_SECONDS = 15 * 60
+STALE_SECONDS = 3600
 FETCH_DEADLINE = 45          # seconds for the whole refresh fan-out
 VERSION_CHECK_SECONDS = 20
 SEMANTIC_FLOOR = 0.55        # cosine below this never enters results on meaning alone (calibrated on live data)
@@ -407,6 +407,12 @@ def pay_text(pay: dict) -> str | None:
 
 def build_row(lead: dict, today) -> dict:
     f = facts.apply_structured(facts.extract(lead["title"], lead.get("text") or "", today), lead.get("structured"), today)
+    for key in ("opens_at", "reference_lead"):
+        if key in lead:
+            f[key] = lead[key]
+    if lead.get("source_closed"):
+        f["opening"]["open"] = False
+        f["opening"]["evidence"] = "Source returned HTTP 404 or 410."
     url = lead["url"]
     text = lead.get("text") or ""
     card = {"id": job_id(url), "title": lead["title"], "company": lead.get("company") or host_of(url), "url": url,
@@ -430,11 +436,25 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
     """One full refresh. Safe to run while searches are served: they keep using the previous version."""
     from .providers import live_config
     from .store import Store
+    include_reference = boards is None
     if boards is None:
         seen = {(b["ats"], b["slug"]) for b in INDEX_BOARDS}
         boards = INDEX_BOARDS + [b for b in live_config(Store(":memory:"))["boards"] if (b["ats"], b["slug"]) not in seen]
     started = now_iso()
     leads, report, fetch_s = collect(boards, client)
+    if include_reference:
+        from .reference_jobs import ReferenceJobs
+        seeds = ReferenceJobs().search([])
+        # A missing application page is evidence of closure. A reachable page alone
+        # cannot establish that a program currently accepts applications.
+        pool = ThreadPoolExecutor(max_workers=8)
+        checks = {pool.submit(page_status, seed["url"], client): seed for seed in seeds}
+        done, _ = wait(checks, timeout=12)
+        for check in done:
+            if check.result() is False:
+                checks[check]["source_closed"] = True
+        pool.shutdown(wait=False, cancel_futures=True)
+        leads.extend(seeds)
     today = engine.today_ist()
     rows = {}
     for lead in engine.dedupe([l for l in leads if l.get("url") and l.get("title")]):
@@ -681,7 +701,7 @@ def understand(query: str, use_llm: bool, include_jobs: bool):
             u = {"keywords": expand.local_expand(query), "source": "synonym_map", "llm_filters": {}}
         return u, (None if vec is None else list(vec)), timings, {"key": key, "entry": entry, "how": "exact",
                                                                     "changed": need_exp or need_vec}
-    exp, vec, timings = _understand_and_embed(query, use_llm, similar_ok=True)
+    exp, vec, timings = _understand_and_embed(query, use_llm, similar_ok=use_llm)
     return exp, vec, timings, {"key": key, "entry": None, "how": "similar" if exp.get("similar_to") else "new",
                                "changed": True}
 
@@ -759,6 +779,7 @@ def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dic
     out = {k: c.get(k) for k in ("id", "title", "company", "url", "source", "source_type", "location_summary",
                                   "work_mode", "pay_monthly_inr", "pay_status", "deadline", "duration_months", "published_at", "pay_text",
                                   "snippet", "internship", "role_type", "first_seen")}
+    out["reference_lead"] = bool((c.get("facts") or {}).get("reference_lead"))
     out["gone_at"] = c.get("gone_at")
     out["opens_at"] = (c.get("facts") or {}).get("opens_at")
     loc = (c.get("facts") or {}).get("location") or {}
@@ -835,6 +856,8 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     timings["cache"] = cached["how"] if cached else "edited"
     results, rejected, filtered_out, entries = [], [], 0, []
     for c, why in hits:
+        if not in_window(c, prefs_in.get("availability"), engine.today_ist()):
+            continue
         base = evaluate(c, prefs, profile)
         entries.append((c, base["status"] == "rejected"))
         ev = filters.settle(base, *filters.classify(c, prefs, today=engine.today_ist()), filters.merge(prefs)["strict"])
@@ -856,7 +879,7 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     if not results and not keywords_override and (nothing_to_match or expand.VAGUE.search(query.strip())):
         # "anything remote", "something in tech": nothing to match on, so show the newest postings that pass
         # the filters the words did set, and say so
-        out = browse(filters.merge(prefs_in) | from_query, profile=profile, page=page, page_size=page_size)
+        out = browse(prefs_in | from_query, profile=profile, page=page, page_size=page_size)
         out.update(query=query, keywords=terms, from_query=from_query, browse=True,
                    understood_by=exp.get("model") if exp["source"] == "llm" else "rules")
         out["timings_ms"] = timings | {"total": round((time.perf_counter() - t0) * 1000)}
@@ -903,6 +926,19 @@ def order(results: list[dict], sort: str, today=None) -> list[dict]:
     return results
 
 
+def in_window(card, stage, today):
+    if stage not in ("live", "future", "closed"):
+        return True
+    today = str(today)
+    opening = (card.get("facts") or {}).get("opens_at")
+    deadline = card.get("deadline")
+    if card.get("gone_at") or (card.get("facts") or {}).get("opening", {}).get("open") is False or (deadline and deadline < today):
+        return stage == "closed"
+    if opening and opening > today:
+        return stage == "future"
+    return stage == "live" and (not (card.get("facts") or {}).get("reference_lead") or (card.get("facts") or {}).get("opening", {}).get("open") is True)
+
+
 def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
     """No query: the newest postings that pass your filters (internships first)."""
     t0 = time.perf_counter()
@@ -910,6 +946,8 @@ def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
     prefs = filters.merge(prefs_in)
     rows, hidden, entries = [], 0, []
     for c in INDEX.cards:
+        if not in_window(c, prefs_in.get("availability"), engine.today_ist()):
+            continue
         base = evaluate(c, prefs, profile)
         entries.append((c, base["status"] == "rejected"))
         ev = filters.settle(base, *filters.classify(c, prefs, today=engine.today_ist()), prefs["strict"])
@@ -919,9 +957,19 @@ def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
         rows.append(public_card(c, ev))
     rows.sort(key=lambda x: (not x.get("internship"), x["status"] != "match",
                              "".join(chr(255 - ord(ch)) for ch in str(x.get("published_at") or x.get("first_seen") or ""))))
+    selected = prefs.get("sort", "relevance")
+    if selected != "relevance":
+        order(rows, selected)
+    elif prefs_in.get("availability") == "closed":
+        rows.sort(key=lambda c: c.get("deadline") or "", reverse=True)
+    elif prefs_in.get("availability") in ("future", "live"):
+        order(rows, "opening" if prefs_in["availability"] == "future" else "deadline")
     meta = INDEX.meta or {}
     start = (page - 1) * page_size
-    return {"facets": filters.facets(entries, prefs, engine.today_ist()),
+    return {"totals": {"match": sum(x["status"] == "match" for x in rows),
+                       "needs_verification": sum(x["status"] == "needs_verification" for x in rows),
+                       "rejected": hidden},
+            "facets": filters.facets(entries, prefs, engine.today_ist()),
             "query": "", "keywords": [], "browse": True, "understood_by": None, "from_query": {}, "total": len(rows), "page": page,
             "page_size": page_size, "results": rows[start:start + page_size], "filtered_out": hidden,
             "timings_ms": {"total": round((time.perf_counter() - t0) * 1000)}, "semantic": False,
@@ -941,6 +989,14 @@ POSTINGS
 Question: QUESTION"""
 
 
+def posting_pay(posting):
+    if posting.get("pay_text"):
+        return posting["pay_text"]
+    if posting.get("pay_monthly_inr"):
+        return f"INR {posting['pay_monthly_inr']:,}/month"
+    return "pay not stated or unclear"
+
+
 def chat(messages: list[dict], prefs_in: dict, profile=None) -> dict:
     """Retrieval-augmented answer: hybrid search on the question, then the small model answers from those postings
     only. Citations are checked: a [n] that doesn't point at a supplied posting is removed."""
@@ -953,7 +1009,7 @@ def chat(messages: list[dict], prefs_in: dict, profile=None) -> dict:
     history = "\n".join(f"{m['role']}: {m['content'][:300]}" for m in messages[-6:-1]) or "(none)"
     blocks = "\n".join(
         f"[{i + 1}] {j['title']} | {j['company']} | {j['location_summary']} | pay: "
-        f"{('INR ' + format(j['pay_monthly_inr'], ',') + '/month') if j.get('pay_monthly_inr') else j['pay_status']} | "
+        f"{posting_pay(j)} | "
         f"deadline: {j.get('deadline') or 'not stated'} | {j.get('snippet') or ''}" for i, j in enumerate(jobs))
     answer, used_model = None, llm.model()
     if jobs:
@@ -966,9 +1022,9 @@ def chat(messages: list[dict], prefs_in: dict, profile=None) -> dict:
     fallback = answer is None
     if fallback:
         # still useful without the model: the facts read from each posting, cited the same way
-        answer = ("The AI model is busy or unavailable right now. The closest matching postings, with what they state:\n"
+        answer = ("Search results from the index (AI summary unavailable):\n"
                   + "\n".join(f"* {j['title']} at {j['company']}: {j['location_summary']}; "
-                              + (f"about INR {j['pay_monthly_inr']:,}/month" if j.get("pay_monthly_inr") else "pay not stated or unclear")
+                              + posting_pay(j)
                               + f" [{i + 1}]" for i, j in enumerate(jobs[:5]))
                   if jobs else "No postings in the index match that yet. Try broader words or clear some filters.")
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", answer) if 1 <= int(n) <= len(jobs)})
@@ -1014,7 +1070,7 @@ def verify(jid: str) -> dict:
         return {"still_listed": None, "checked_at": now_iso(), "detail": f"Could not check: {type(e).__name__}."}
 
 
-REFRESH_EVERY = 6 * 3600
+REFRESH_EVERY = 3600
 
 
 def keep_fresh(stop: threading.Event):
