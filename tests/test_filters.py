@@ -102,7 +102,9 @@ def test_hide_no_deadline_and_posted_within():
     item = ITEM | {"deadline": None, "first_seen": "2020-01-01T00:00:00+00:00"}
     assert filters.passes(item, filters.DEFAULTS, today=TODAY)
     assert not filters.passes(item, filters.DEFAULTS | {"hide_no_deadline": True}, today=TODAY)
-    assert not filters.passes(item, filters.DEFAULTS | {"posted_within_days": 7}, today=TODAY)
+    # no posting date: not a failure but an unknown, so it goes to To verify instead of vanishing
+    fails, unknown = filters.classify(item, filters.DEFAULTS | {"posted_within_days": 7}, today=TODAY)
+    assert not fails and [u["detail"] for u in unknown] == ["Posting date not stated"]
 
 
 def test_sort_options():

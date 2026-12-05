@@ -816,8 +816,9 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     timings["cache"] = cached["how"] if cached else "edited"
     results, rejected, filtered_out = [], [], 0
     for c, why in hits:
-        ev = evaluate(c, prefs, profile)
-        if ev["status"] == "rejected" or not filters.passes(c, prefs, today=engine.today_ist()):
+        ev = filters.settle(evaluate(c, prefs, profile), *filters.classify(c, prefs, today=engine.today_ist()),
+                            filters.merge(prefs)["strict"])
+        if ev["status"] == "rejected":
             filtered_out += 1
             if keep_rejected and ev["status"] == "rejected":
                 rejected.append(public_card(c, ev, why))
@@ -852,6 +853,9 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     return {"query": query, "keywords": terms, "browse": False, "rejected": rejected, "understood_by": exp.get("model") if exp["source"] == "llm" else "rules",
             "from_query": from_query, "total": len(results), "page": page, "page_size": page_size,
             "results": results[start:start + page_size], "filtered_out": filtered_out, "timings_ms": timings,
+            "totals": {"match": sum(r["status"] == "match" for r in results),       # counted before any cut
+                       "needs_verification": sum(r["status"] == "needs_verification" for r in results),
+                       "rejected": filtered_out},
             "semantic": qvec is not None, "cache": timings.get("cache"), "rechecked_gone": len(gone_now),
             "similar_to": exp.get("similar_to"),
             "index": {"built_at": meta.get("built_at"), "jobs": len(INDEX.cards),
@@ -866,8 +870,9 @@ def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:
     prefs = filters.merge(prefs_in)
     rows, hidden = [], 0
     for c in INDEX.cards:
-        ev = evaluate(c, prefs, profile)
-        if ev["status"] == "rejected" or not filters.passes(c, prefs, today=engine.today_ist()):
+        ev = filters.settle(evaluate(c, prefs, profile), *filters.classify(c, prefs, today=engine.today_ist()),
+                            prefs["strict"])
+        if ev["status"] == "rejected":
             hidden += 1
             continue
         rows.append(public_card(c, ev))

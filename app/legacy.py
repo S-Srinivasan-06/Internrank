@@ -53,7 +53,8 @@ def search(store, body, profile) -> dict:
             "semantic": res["semantic"], "timings_ms": res["timings_ms"], "index": res["index"],
             "warnings": [f"{failed} job source(s) did not answer at the last refresh"] if failed else [],
             "page": 1, "page_size": 50, "demo_mode": False,
-            "totals": {"match": len(match), "needs_verification": len(verify), "rejected": len(rejected)},
+            "totals": res.get("totals") or {"match": len(match), "needs_verification": len(verify),
+                                             "rejected": len(rejected)},
             "found": res["total"],
             "candidate_ids": [] if config.HOSTED else [c["id"] for c in match + verify + rejected],
             "match": match, "needs_verification": verify, "rejected": rejected}
@@ -68,7 +69,8 @@ def rerank(store, ids: list[int], from_query: dict) -> dict:
         it["eval"] = rules.evaluate(it["facts"], store.overrides(it["canonical_url"]), profile, prefs)
         it["status"] = it["eval"]["status"]
     rejected = [i for i in items if i["status"] == "rejected"]
-    kept, fits = engine.filter_items(store, [i for i in items if i["status"] != "rejected"], prefs)
+    kept, fits, dropped = engine.filter_items(store, [i for i in items if i["status"] != "rejected"], prefs)
+    rejected += dropped
     if prefs["sort"] != "relevance":
         kept.sort(key=filters.sort_key(prefs["sort"], fits))
     for it in kept:

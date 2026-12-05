@@ -113,13 +113,21 @@ def fit_scores(store, items: list[dict], needed: bool) -> dict[int, int | None]:
     return {it["id"]: resume.fit(r, f"{it['title']}\n{it['text']}")["score"] for it in items}
 
 
-def filter_items(store, items: list[dict], prefs: dict) -> tuple[list[dict], dict[int, int | None]]:
-    """Plain filters (work mode, country, companies, words, deadline, fit, applied...) on stored listings."""
+def filter_items(store, items: list[dict], prefs: dict) -> tuple[list[dict], dict[int, int | None], list[dict]]:
+    """Plain filters (work mode, country, companies, words, deadline, fit, applied...) on stored listings.
+    Returns (kept, fits, dropped). A listing the filters can't answer for (work mode not stated, say) is kept and
+    moved to To verify with that reason; one that states something excluded is dropped, with the reason."""
     p = filters.merge(prefs)
     fits = fit_scores(store, items, bool(p["min_fit"]) or p["sort"] == "fit")
     applied = store.applied_listing_ids() if p["hide_applied"] else set()
-    kept = [it for it in items if filters.passes(it, p, applied=applied, fit=fits.get(it["id"]), today=today_ist())]
-    return kept, fits
+    kept, dropped = [], []
+    for it in items:
+        fails, unknown = filters.classify(it, p, applied=applied, fit=fits.get(it["id"]), today=today_ist())
+        if fails or unknown:
+            it["eval"] = filters.settle(it["eval"], fails, unknown, p["strict"])
+            it["status"] = it["eval"]["status"]
+        (dropped if it["status"] == "rejected" else kept).append(it)
+    return kept, fits, dropped
 
 
 def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) -> dict:
@@ -137,7 +145,8 @@ def rank(store, ids: list[int], keywords: list[str], prefs: dict | None = None) 
             it["eval"] = rules.evaluate(it["facts"], store.overrides(it["canonical_url"]), profile, p)
             it["status"] = it["eval"]["status"]
     rejected = [i for i in items if i["status"] == "rejected"]
-    kept, fits = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
+    kept, fits, dropped = filter_items(store, [i for i in items if i["status"] != "rejected"], p)
+    rejected += dropped                       # counted under Filtered out, so the three totals add up
     query = fts_query(keywords)
     scores = store.bm25([i["id"] for i in kept], query) if query else {i["id"]: 0 for i in kept}
     out = {"match": [], "needs_verification": []}

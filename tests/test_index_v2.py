@@ -64,7 +64,7 @@ def test_filters_reject_and_type_check(monkeypatch, tmp_path):
         lead(1, "Backend Intern", "Unpaid internship. Remote, open worldwide."), lead(2, "Data Intern", "Stipend ₹50,000 per month.")])])
     res = jobindex.search("intern", {"paid_only": True}, use_llm=False)     # nothing to match on: browse, filtered
     assert [r["title"] for r in res["results"]] == ["Data Intern"] and res["filtered_out"] == 1
-    assert filters.merge({"min_fit": "x", "paid_only": "yes", "work_mode": ["remote"], "sort": "newest"}) == \
+    assert filters.merge({"min_fit": "x", "paid_only": "yes", "work_mode": ["mars"], "sort": "newest"}) == \
         filters.DEFAULTS | {"sort": "newest"}                       # wrong types dropped, never a crash
 
 

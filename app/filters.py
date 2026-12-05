@@ -57,6 +57,9 @@ RULE_OF = {"paid_only": ["Paid"], "off_campus": ["Off-campus"], "remote_india": 
            "my_batch": ["Eligible batch"]}
 
 
+CHOICES = {"work_mode": {"remote", "onsite", "hybrid", "in_person"}, "role_type": {"engineering", "research"}}
+
+
 def merge(prefs: dict | None) -> dict:
     """Known keys with the right type only: a client can't crash a search with {"min_fit": "x"}."""
     out = dict(DEFAULTS)
@@ -65,6 +68,10 @@ def merge(prefs: dict | None) -> dict:
         prefs["summer_year"] = next_summer()
     for k, v in prefs.items():
         if k not in DEFAULTS:
+            continue
+        if k in CHOICES and isinstance(v, (list, str)):          # one value, or several ("remote" or "hybrid")
+            picked = [x for x in ([v] if isinstance(v, str) else v) if x in CHOICES[k]]
+            out[k] = "any" if not picked else picked[0] if len(picked) == 1 else sorted(set(picked))
             continue
         d = DEFAULTS[k]
         if isinstance(d, bool):
@@ -99,69 +106,132 @@ def _words(s: str) -> list[str]:
     return [w.strip().lower() for w in (s or "").split(",") if w.strip()]
 
 
-def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int | None = None,
-           today: date | None = None) -> bool:
-    """Plain filters on one stored listing (dict with facts, status, first_seen...)."""
+MODE_NAME = {"remote": "Remote", "onsite": "On-site", "hybrid": "Hybrid", "in_person": "In-person"}
+
+
+def chosen(value) -> set[str]:
+    """A work-mode or role choice as a set: "any" (or nothing) is the empty set; one value or several."""
+    vals = value if isinstance(value, (list, tuple, set)) else [value]
+    return {v for v in vals if isinstance(v, str) and v and v != "any"}
+
+
+def classify(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int | None = None,
+             today: date | None = None) -> tuple[list[dict], list[dict]]:
+    """Every active plain filter against one listing: (fails, unknowns), each a list of
+    {"rule", "result", "detail"}. A fail means the posting states something the filter excludes; an unknown means
+    the posting doesn't say, so it belongs under To verify, never silently in Matches or silently dropped.
+    Disclosure rules ("Hide postings with no deadline") fail on a missing value by design."""
     p = merge(prefs)
     f = item["facts"]
+    fails, unknown = [], []
+    def fail(rule, detail):
+        fails.append({"rule": rule, "result": "fail", "detail": detail, "active": True})
+    def unsure(rule, detail):
+        unknown.append({"rule": rule, "result": "unknown", "detail": detail, "active": True})
     mode = f["location"]["mode"]
-    if p["work_mode"] == "in_person" and mode not in ("onsite", "hybrid"):
-        return False
-    if p["work_mode"] in ("remote", "onsite", "hybrid") and mode != p["work_mode"]:
-        return False
-    if p["role_type"] != "any" and f["role_type"] != p["role_type"]:
-        return False
+    modes = chosen(p["work_mode"])
+    if modes:
+        names = " or ".join(MODE_NAME.get(m, m) for m in sorted(modes))
+        ok = {mode} & modes or (mode in ("onsite", "hybrid") and "in_person" in modes)
+        if not mode:
+            unsure("Work mode", f"{names} work mode unconfirmed")
+        elif not ok:
+            fail("Work mode", f"{MODE_NAME.get(mode, mode)}, not {names.lower()}.")
+    roles = chosen(p["role_type"])
+    if roles and f["role_type"] not in roles:
+        fail("Role", f"{f['role_type'].title()} role, not {' or '.join(sorted(roles))}.")
     country = f["location"].get("country")
     remote_ok = f["location"].get("remote_allowed") or []
     in_india = country == "IN" or (mode == "remote" and ("IN" in remote_ok or "*" in remote_ok))
     if p["country"] == "india" and not in_india:
-        return False
-    if p["country"] == "outside_india" and (country in (None, "IN") or mode == "remote"):
-        return False
+        if country is None and mode != "remote":
+            unsure("Where", "Country not stated")
+        else:
+            fail("Where", "Not in India.")
+    if p["country"] == "outside_india":
+        if mode == "remote" or country == "IN":
+            fail("Where", "In India or remote, not abroad.")
+        elif country is None:
+            unsure("Where", "Country not stated")
     if p["source_types"] and item.get("source_type") not in p["source_types"]:
-        return False
+        fail("Source", "Not one of the sources you picked.")
     today = today or date.today()
     dl = item.get("deadline")
     if p["hide_no_deadline"] and not dl:
-        return False
-    if p["deadline_within_days"] and dl and not (
-            today <= date.fromisoformat(dl) <= today + timedelta(days=p["deadline_within_days"])):
-        return False                                     # "closes within N days" never includes closed postings
+        fail("Deadline", "No deadline listed.")
+    if p["deadline_within_days"]:
+        if not dl:
+            unsure("Deadline", "Deadline not stated")
+        elif not today <= date.fromisoformat(dl) <= today + timedelta(days=p["deadline_within_days"]):
+            fail("Deadline", "Closed." if date.fromisoformat(dl) < today
+                 else f"Closes after {p['deadline_within_days']} days.")      # never includes closed postings
     published = source_date(f.get("published_at"))
     opened = source_date(f.get("opens_at"))
-    if p["posted_within_days"] and (not published or not today - timedelta(days=p["posted_within_days"] - 1) <= published <= today):
-        return False
+    if p["posted_within_days"]:
+        if not published:
+            unsure("Date posted", "Posting date not stated")
+        elif not today - timedelta(days=p["posted_within_days"] - 1) <= published <= today:
+            fail("Date posted", f"Posted more than {p['posted_within_days']} days ago.")
     if p["opening"] != "any":
-        if not opened or (opened > today) != (p["opening"] == "upcoming"):
-            return False
+        if not opened:
+            unsure("Opening", "Opening date not stated")
+        elif (opened > today) != (p["opening"] == "upcoming"):
+            fail("Opening", "Opens later." if opened > today else "Already open.")
     if p["open_only"] and opened and opened > today:
-        return False
+        fail("Still open", "Applications haven't opened yet.")
     company = (item.get("company") or "").lower()
     inc, exc = _words(p["companies_include"]), _words(p["companies_exclude"])
     if inc and not any(w in company for w in inc):
-        return False
+        fail("Companies", "Not one of the companies you named.")
     if exc and any(w in company for w in exc):
-        return False
+        fail("Companies", "A company you chose to skip.")
     title = (item.get("title") or "").lower()
     if (t := _words(p["title_any"])) and not any(re.search(r"\b" + re.escape(w), title) for w in t):
-        return False
+        fail("Title", "Title has none of your words.")
     blob = f"{title} {(item.get('text') or '').lower()}"
     if p["schedule"] in ("full_time", "part_time"):
-        schedule = p["schedule"].split("_")[0]
-        if not re.search(rf"\b{schedule}[- ]time\b", blob):
-            return False
+        want = p["schedule"].split("_")[0]
+        other = "part" if want == "full" else "full"
+        if re.search(rf"\b{want}[- ]time\b", blob):
+            pass
+        elif re.search(rf"\b{other}[- ]time\b", blob):
+            fail("Schedule", f"{other.title()}-time.")
+        else:
+            unsure("Schedule", "Schedule not stated")
     duration = p["duration_months"]
-    if type(duration) is int and duration > 0 and not re.search(rf"\b{duration}[- ]months?\b", blob):
-        return False
+    if type(duration) is int and duration > 0:
+        stated = (f.get("duration") or {}).get("months")
+        if re.search(rf"\b{duration}[- ]months?\b", blob) or (stated and abs(stated - duration) < 0.5):
+            pass
+        elif stated:
+            fail("Duration", f"About {stated:g} months.")
+        else:
+            unsure("Duration", "Duration not stated")
     if (x := _words(p["exclude_words"])) and any(re.search(r"\b" + re.escape(w) + r"\b", blob) for w in x):
-        return False
+        fail("Words", "Mentions a word you chose to skip.")
     if p["min_fit"] and fit is not None and fit < p["min_fit"]:
-        return False
+        fail("Résumé fit", f"Fit {fit}, below {p['min_fit']}.")
     if p["hide_applied"] and item["id"] in applied:
-        return False
+        fail("Applied", "You applied already.")
     if p["hide_removed"] and item.get("gone_at"):
-        return False
-    return True
+        fail("Taken down", "Its job board no longer lists it.")
+    return fails, unknown
+
+
+def passes(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: int | None = None,
+           today: date | None = None) -> bool:
+    """No active plain filter fails (a filter the posting can't answer is not a failure: see classify)."""
+    return not classify(item, prefs, applied=applied, fit=fit, today=today)[0]
+
+
+def settle(ev: dict, fails: list[dict], unknowns: list[dict], strict: bool) -> dict:
+    """Fold plain-filter results into a rules evaluation: one status for counts, tabs and cards alike."""
+    ev = ev | {"checks": list(ev["checks"]) + fails + unknowns}
+    if fails or ev["status"] == "rejected":
+        ev["status"] = "rejected"
+    elif unknowns:
+        ev["status"] = "rejected" if strict else "needs_verification"
+    return ev
 
 
 def source_date(value):

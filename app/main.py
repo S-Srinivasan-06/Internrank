@@ -28,6 +28,7 @@ from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
 from .sources import ATS, LiveProvider
 from .store import Store, now_iso
+from .reference_jobs import POSTINGS
 
 observe.setup_logging()
 store = Store(config.DB_PATH)
@@ -219,8 +220,8 @@ class FiltersIn(BaseModel):
     open_only: bool | None = None
     my_batch: bool | None = None
     strict: bool | None = None
-    work_mode: Literal["any", "remote", "onsite", "hybrid", "in_person"] | None = None
-    role_type: Literal["any", "engineering", "research"] | None = None
+    work_mode: Literal["any", "remote", "onsite", "hybrid", "in_person"] | list[Literal["remote", "onsite", "hybrid", "in_person"]] | None = None
+    role_type: Literal["any", "engineering", "research"] | list[Literal["engineering", "research"]] | None = None
     country: Literal["any", "india", "outside_india"] | None = None
     source_types: list[Literal["direct", "ats", "university", "aggregator"]] | None = None
     deadline_within_days: int | None = Field(None, ge=0, le=730)
@@ -236,7 +237,7 @@ class FiltersIn(BaseModel):
     min_fit: int | None = Field(None, ge=0, le=100)
     hide_applied: bool | None = None
     hide_removed: bool | None = None
-    sort: Literal["relevance", "stipend", "deadline", "newest", "fit"] | None = None
+    sort: Literal["relevance", "stipend", "deadline", "newest", "duration", "opening", "fit"] | None = None
 
 
 def card(it: dict) -> dict:
@@ -370,7 +371,7 @@ def list_listings(request: Request, source: Literal["any", "agent"] = "any",
     Your plain filters apply here too (work mode, companies, words...); rule filters are in each status."""
     rows, _ = store.listings_page("agent:" if source == "agent" else None, status, 100_000, 0)
     prefs = engine.prefs_of(store)
-    kept, fits = engine.filter_items(store, rows, prefs)
+    kept, fits, _ = engine.filter_items(store, rows, prefs)
     key = filters.sort_key(prefs["sort"] if prefs["sort"] != "relevance" else "newest", fits)
     kept.sort(key=key)
     total, items = len(kept), kept[offset: offset + limit]
@@ -610,7 +611,7 @@ def status():
     c = live_config(store)
     return {"hosted": config.HOSTED, "accounts": config.ACCOUNTS, "admin_enabled": analytics.enabled(),
             "resume_vision": bool(config.RESUME_VISION_MODEL and llm.enabled()), "free_sources": list(FREE_SOURCES), "searxng": bool(config.SEARXNG_URL), "demo_mode": c["demo"], "boards": c["boards"], "brave": bool(config.BRAVE_API_KEY), "llm": bool(config.GEMINI_API_KEY), "llm_model": llm.model(),
-            "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE,
+            "schedule_time": config.SCHEDULE_TIME, "fx_note": config.FX_NOTE, "reference_count": len(POSTINGS),
             "floors": {"engineering": config.FLOOR_ENGINEERING, "research": config.FLOOR_RESEARCH}}
 
 
