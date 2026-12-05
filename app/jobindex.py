@@ -21,6 +21,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -48,6 +49,15 @@ VERSION_CHECK_SECONDS = 20
 SEMANTIC_FLOOR = 0.55        # cosine below this never enters results on meaning alone (calibrated on live data)
 RRF_K = 60
 ROLLING_FEEDS, ROLLING_DAYS = {"Arbeitnow"}, 14      # only returns its newest 300 postings
+FEED_SOURCES = {"Remotive", "Arbeitnow", "Jobicy", "Hacker News"}
+# Query cache: one row per distinct search, shared by every user and server instance. It keeps the model's reading
+# of the words, the query embedding and the postings it found, so a repeat or near-repeat search skips both model
+# calls. Calibrated on gemini-embedding-2 query pairs: "machine learning intern" vs "data science intern" is 0.924
+# and "frontend" vs "backend intern" 0.918, so only 0.94 and above counts as the same search.
+QUERY_SIMILAR = 0.94
+RECHECK_AFTER = 12 * 3600          # a cached search re-checks its feed postings once it is this old
+SECOND_STRIKE_AFTER = 5 * 3600     # a posting missing again this long after the first miss is deleted
+CACHE_IDS = 300
 # embedding similarities of unrelated internships still sit near 0.7, so meaning alone counts only for the closest few
 SEM_TOP, SEM_GAP, SEM_MIN, TOP_BM25 = 40, 0.05, 0.74, 25   # calibrated on gemini-embedding-2
 
@@ -77,6 +87,16 @@ EMBED_PER_RUN = 60
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def age_seconds(stamp) -> float:
+    """Seconds since an ISO time (SQLite or Postgres spelling); an unreadable one counts as just now."""
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - when).total_seconds()
+    except ValueError:
+        return 0.0
 
 
 def job_id(url: str) -> str:
@@ -114,8 +134,71 @@ class LocalStore:
             CREATE TABLE IF NOT EXISTS job_index (id TEXT PRIMARY KEY, card TEXT, search_text TEXT, body TEXT,
               embedding TEXT, content_hash TEXT, first_seen TEXT, last_seen TEXT, gone_at TEXT);
             CREATE TABLE IF NOT EXISTS job_index_meta (id INTEGER PRIMARY KEY, version INTEGER, built_at TEXT, stats TEXT);
+            CREATE TABLE IF NOT EXISTS query_cache (key TEXT PRIMARY KEY, query TEXT, understanding TEXT, embedding TEXT,
+              job_ids TEXT, created_at TEXT, checked_at TEXT, hits INTEGER DEFAULT 0);
         """)
         self.lock = threading.Lock()
+
+    # query cache --------------------------------------------------------------------------------------------
+    _CACHE_COLS = "key, query, understanding, embedding, job_ids, created_at, checked_at, hits"
+
+    def _cache_row(self, r):
+        d = dict(zip(self._CACHE_COLS.split(", "), r))
+        d["understanding"] = json.loads(d["understanding"]) if d["understanding"] else None
+        d["job_ids"] = json.loads(d["job_ids"] or "[]")
+        return d
+
+    def cache_get(self, key):
+        with self.lock:
+            r = self.db.execute(f"SELECT {self._CACHE_COLS} FROM query_cache WHERE key=?", (key,)).fetchone()
+        return self._cache_row(r) if r else None
+
+    def cache_recent(self, limit=500):
+        with self.lock:
+            out = self.db.execute("SELECT key, query, embedding FROM query_cache WHERE embedding IS NOT NULL "
+                                  "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        return [{"key": k, "query": q, "embedding": e} for k, q, e in out]
+
+    def cache_put(self, row):
+        with self.lock:
+            self.db.execute(f"INSERT INTO query_cache ({self._CACHE_COLS}) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                            "query=excluded.query, understanding=excluded.understanding, embedding=excluded.embedding, "
+                            "job_ids=excluded.job_ids, checked_at=excluded.checked_at, hits=excluded.hits",
+                            (row["key"], row["query"], json.dumps(row["understanding"]) if row["understanding"] else None,
+                             row["embedding"], json.dumps(row["job_ids"]), row["created_at"], row["checked_at"], row["hits"]))
+            self.db.commit()
+
+    # posting status -----------------------------------------------------------------------------------------
+    def mark_gone(self, ids, when):
+        with self.lock:
+            self.db.executemany("UPDATE job_index SET gone_at=? WHERE id=? AND gone_at IS NULL", [(when, i) for i in ids])
+            self.db.commit()
+
+    def delete(self, ids):
+        with self.lock:
+            self.db.executemany("DELETE FROM job_index WHERE id=?", [(i,) for i in ids])
+            self.db.commit()
+
+    def needs_embedding(self):
+        with self.lock:
+            out = self.db.execute("SELECT id, card FROM job_index WHERE embedding IS NULL AND gone_at IS NULL").fetchall()
+        return [{"id": i, "internship": json.loads(c).get("internship", True), "published_at": json.loads(c).get("published_at")}
+                for i, c in out]
+
+    def search_texts(self, ids):
+        with self.lock:
+            out = self.db.execute(f"SELECT id, search_text FROM job_index WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        return dict(out)
+
+    def bump_version(self, v):
+        with self.lock:
+            self.db.execute("UPDATE job_index_meta SET version=? WHERE id=1", (v,))
+            self.db.commit()
+
+    def set_embeddings(self, vecs: dict):
+        with self.lock:
+            self.db.executemany("UPDATE job_index SET embedding=? WHERE id=?", [(v, i) for i, v in vecs.items()])
+            self.db.commit()
 
     def version(self):
         with self.lock:
@@ -192,6 +275,57 @@ class SupabaseStore:
         rows = self._req("GET", "job_index", params={"select": "body", "id": f"eq.{jid}"})
         return rows[0]["body"] if rows else None
 
+    # query cache: never fails a search (the table may not be created yet)
+    def _cache(self, method, params=None, **kw):
+        if time.time() < _cache_off["until"]:
+            return None
+        try:
+            return self._req(method, "query_cache", params=params or {}, **kw)
+        except Exception as e:
+            _cache_off["until"] = time.time() + 600
+            log.warning("query cache unavailable; searching without it for 10 minutes",
+                        extra={"error": f"{type(e).__name__}: {str(e)[:160]}"})
+            return None
+
+    def cache_get(self, key):
+        rows = self._cache("GET", {"select": "*", "key": f"eq.{key}"})
+        return rows[0] if rows else None
+
+    def cache_recent(self, limit=500):
+        return self._cache("GET", {"select": "key,query,embedding", "embedding": "not.is.null",
+                                   "order": "created_at.desc", "limit": str(limit)}) or []
+
+    def cache_put(self, row):
+        self._cache("POST", headers={"Prefer": "resolution=merge-duplicates,return=minimal",
+                                     "Content-Type": "application/json"}, content=json.dumps(row))
+
+    def mark_gone(self, ids, when):
+        for i in range(0, len(ids), 150):
+            self._req("PATCH", "job_index", params={"id": f"in.({','.join(ids[i:i + 150])})", "gone_at": "is.null"},
+                      headers={"Content-Type": "application/json"}, content=json.dumps({"gone_at": when}))
+
+    def delete(self, ids):
+        for i in range(0, len(ids), 150):
+            self._req("DELETE", "job_index", params={"id": f"in.({','.join(ids[i:i + 150])})"})
+
+    def needs_embedding(self):
+        return self._req("GET", "job_index", params={
+            "select": "id,internship:card->internship,published_at:card->>published_at",
+            "embedding": "is.null", "gone_at": "is.null"}, headers={"Range": "0-4999"}) or []
+
+    def search_texts(self, ids):
+        rows = self._req("GET", "job_index", params={"select": "id,search_text", "id": f"in.({','.join(ids)})"})
+        return {r["id"]: r["search_text"] for r in rows or []}
+
+    def bump_version(self, v):
+        self._req("PATCH", "job_index_meta", params={"id": "eq.1"}, headers={"Content-Type": "application/json"},
+                  content=json.dumps({"version": v}))
+
+    def set_embeddings(self, vecs: dict):
+        for jid, v in vecs.items():      # PATCH, not upsert: an upsert would need every NOT NULL column
+            self._req("PATCH", "job_index", params={"id": f"eq.{jid}"},
+                      headers={"Content-Type": "application/json"}, content=json.dumps({"embedding": v}))
+
     def save(self, upserts, gone, back, meta):
         h = {"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"}
         for i in range(0, len(upserts), 200):
@@ -206,8 +340,16 @@ class SupabaseStore:
             {"id": 1, "version": meta["version"], "built_at": meta["built_at"], "stats": meta["stats"]}))
 
 
+_cache_off = {"until": 0.0}
+_supabase: SupabaseStore | None = None
+
+
 def store():
-    return SupabaseStore() if use_supabase() else LocalStore()
+    global _supabase
+    if use_supabase():
+        _supabase = _supabase or SupabaseStore()      # one HTTP client (and its connections) per instance
+        return _supabase
+    return LocalStore()
 
 
 # ---------------------------------------------------------------- refresh
@@ -256,6 +398,7 @@ def build_row(lead: dict, today) -> dict:
             "source": lead.get("source", ""), "source_type": source_type(url), "source_host": host_of(url),
             "facts": f, "pay_monthly_inr": f["pay"].get("monthly_inr"), "pay_status": f["pay"]["status"],
             "deadline": f["opening"].get("deadline"), "location_summary": engine.location_summary(f),
+            "duration_months": (f.get("duration") or {}).get("months"),
             "work_mode": f["location"]["mode"], "role_type": f["role_type"],
             "published_at": lead.get("published_at"), "snippet": " ".join(text.split())[:220],
             # board postings carry no flag: decide from the title or commitment, never assume
@@ -308,13 +451,20 @@ def refresh(boards=None, client=None, embed_limit=EMBED_PER_RUN) -> dict:
         return r["card"]["source"] in ROLLING_FEEDS and str(r.get("first_seen") or "") > cutoff
     gone = [i for i, r in old.items() if i not in rows and not r.get("gone_at") and src_ok(r["card"]) and not scrolled_off(r)]
     back = [i for i, r in old.items() if i in rows and r.get("gone_at")]
+    # second strike: already marked gone at an earlier check, at least 5 hours ago, and its source (which answered)
+    # still doesn't list it. Only then is it deleted; one missed fetch never deletes anything.
+    # (a "latest N" feed's posting is only deleted once it is old: its absence there proves nothing sooner)
+    removed = [i for i, r in old.items() if i not in rows and r.get("gone_at") and src_ok(r["card"])
+               and age_seconds(r["gone_at"]) >= SECOND_STRIKE_AFTER and not scrolled_off(r)]
     seen = []
     meta = {"version": int(time.time() * 1000), "built_at": started, "seen": seen,
             "stats": {"postings": len(rows), "written": len(new_or_changed), "embedded_now": len(vecs or []),
                       "awaiting_embedding": len(need) - len(vecs or []),
-                      "taken_down": len(gone), "taken_down_by_source": dict(Counter(old[i]["card"]["source"] for i in gone)),
+                      "taken_down": len(gone), "deleted": len(removed), "taken_down_by_source": dict(Counter(old[i]["card"]["source"] for i in gone)),
                       "embed_error": llm.status()["last_error"] if batch and not vecs else None, "fetch_seconds": fetch_s, "sources": report}}
     st.save(new_or_changed, gone, back, meta)
+    if removed:
+        st.delete(removed)
     INDEX.invalidate()
     log.info("index refreshed", extra={k: v for k, v in meta["stats"].items() if k != "sources"})
     return meta["stats"] | {"version": meta["version"], "built_at": started}
@@ -373,6 +523,7 @@ class Index:
             vecs.append(v if v is not None else np.zeros(llm.EMBED_DIMS, dtype=np.float32))
         fts.commit()
         self.blobs = blobs
+        _hidden.clear()
         self.cards, self.by_id, self.fts, self.meta = cards, {c["id"]: c for c in cards}, fts, meta
         self.matrix = np.vstack(vecs) if vecs else np.zeros((0, llm.EMBED_DIMS), dtype=np.float32)
         self.has_vec = np.array(has, dtype=bool)
@@ -419,25 +570,166 @@ def query_vector(query: str):
     return None
 
 
-def _understand_and_embed(query: str, use_llm: bool):
-    """Model reading of the query and the query embedding, at the same time, each with a short deadline."""
+def _understand_and_embed(query: str, use_llm: bool, need_exp=True, need_vec=True, similar_ok=False):
+    """Model reading of the query and the query embedding, at the same time, each with a short deadline. With
+    similar_ok, a cached search that means the same (cosine >= QUERY_SIMILAR) lends its keywords as soon as the
+    embedding is back, so the model's answer isn't waited for."""
     pool = ThreadPoolExecutor(max_workers=2)
     t0 = time.perf_counter()
-    f_exp = pool.submit(expand.expand, query, use_llm)
-    f_vec = pool.submit(query_vector, query)
-    timings = {}
-    try:
-        exp = f_exp.result(timeout=3.5 if use_llm else 2)   # the rules answer instantly; the model gets 3.5 s
-    except Exception:
-        exp = {"keywords": expand.local_expand(query), "source": "synonym_map", "llm_filters": {}}
-    timings["understand"] = round((time.perf_counter() - t0) * 1000)
-    try:
-        vec = f_vec.result(timeout=max(0.5, 6 - (time.perf_counter() - t0)))
-    except Exception:
-        vec = None
-    timings["embed"] = round((time.perf_counter() - t0) * 1000)
+    f_exp = pool.submit(expand.expand, query, use_llm) if need_exp else None
+    f_vec = pool.submit(query_vector, query) if need_vec else None
+    timings, exp, vec, similar = {}, None, None, None
+    if f_vec:
+        try:
+            vec = f_vec.result(timeout=6)
+        except Exception:
+            vec = None
+        timings["embed"] = round((time.perf_counter() - t0) * 1000)
+        if similar_ok and vec is not None:
+            similar = similar_search(query, vec)
+    if similar:
+        u = similar["understanding"]
+        exp = {"keywords": expand._dedupe(u["keywords"] + expand.local_expand(query))[:expand.MAX_KEYWORDS],
+               "source": u.get("source", "rules"), "model": u.get("model"), "llm_filters": {},   # filters: own words only
+               "similar_to": similar["query"]}
+    elif f_exp:
+        try:
+            exp = f_exp.result(timeout=max(0.3, (3.5 if use_llm else 2) - (time.perf_counter() - t0)))
+        except Exception:
+            exp = {"keywords": expand.local_expand(query), "source": "synonym_map", "llm_filters": {}}
+        timings["understand"] = round((time.perf_counter() - t0) * 1000)
     pool.shutdown(wait=False, cancel_futures=True)
     return exp, vec, timings
+
+
+# ---------------------------------------------------------------- shared query cache
+_mem: dict[str, dict] = {}                 # this instance's copy of recently used cache rows
+_recent = {"at": 0.0, "keys": [], "queries": [], "matrix": None}
+_hidden: set[str] = set()                  # postings this instance found gone since its last index load
+
+
+def cache_key(query: str, include_jobs: bool) -> str:
+    """Word order, case and plurals don't make a different search: "Remote ML internships" = "ml intern remote"."""
+    words = re.findall(r"[a-z0-9+#.]+", query.lower().replace("internship", "intern"))
+    words = sorted({w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words})
+    return ("jobs|" if include_jobs else "") + " ".join(words)[:200]
+
+
+def similar_search(query: str, vec) -> dict | None:
+    """A cached search that means the same thing: cosine >= QUERY_SIMILAR, the same role families by the rules,
+    and it found postings. None otherwise."""
+    st = store()
+    if time.time() - _recent["at"] > 120:
+        rows = [r for r in st.cache_recent() if r.get("embedding")]
+        _recent.update(at=time.time(), keys=[r["key"] for r in rows], queries=[r["query"] for r in rows],
+                       matrix=np.vstack([unpack(r["embedding"]) for r in rows]) if rows else None)
+    if _recent["matrix"] is None:
+        return None
+    q = np.asarray(vec, dtype=np.float32)
+    m = _recent["matrix"]
+    sims = (m @ q) / ((np.linalg.norm(m, axis=1) * (np.linalg.norm(q) or 1.0)) + 1e-9)
+    families = [p for p, _ in expand.SYNONYMS if re.search(p, query.lower())]
+    for i in np.argsort(-sims)[:5]:
+        if sims[i] < QUERY_SIMILAR:
+            break
+        other = _recent["queries"][i]
+        if [p for p, _ in expand.SYNONYMS if re.search(p, other.lower())] != families:
+            continue
+        entry = _mem.get(_recent["keys"][i]) or st.cache_get(_recent["keys"][i])
+        if entry and entry.get("understanding") and entry.get("job_ids"):
+            return entry | {"similarity": round(float(sims[i]), 3)}
+    return None
+
+
+def understand(query: str, use_llm: bool, include_jobs: bool):
+    """The reading of a search: from the shared cache when this search (or one meaning the same) was seen before,
+    else from the model and the embedding API. Only what is missing from a cached row is asked for."""
+    key = cache_key(query, include_jobs)
+    entry = _mem.get(key)
+    if entry is None:
+        entry = store().cache_get(key)
+    if entry:
+        u, vec = entry.get("understanding"), unpack(entry.get("embedding"))
+        need_exp = not u or (use_llm and u.get("source") != "llm" and llm.enabled())
+        need_vec = vec is None and llm.enabled()
+        timings = {}
+        if need_exp or need_vec:
+            exp2, vec2, timings = _understand_and_embed(query, use_llm, need_exp, need_vec)
+            if need_exp and exp2:
+                u = exp2
+            if need_vec and vec2 is not None:
+                vec = np.asarray(vec2, dtype=np.float32)
+        if not use_llm and u and u.get("source") == "llm":
+            u = {"keywords": expand.local_expand(query), "source": "synonym_map", "llm_filters": {}}
+        return u, (None if vec is None else list(vec)), timings, {"key": key, "entry": entry, "how": "exact",
+                                                                    "changed": need_exp or need_vec}
+    exp, vec, timings = _understand_and_embed(query, use_llm, similar_ok=True)
+    return exp, vec, timings, {"key": key, "entry": None, "how": "similar" if exp.get("similar_to") else "new",
+                               "changed": True}
+
+
+def remember(query: str, info: dict, exp: dict, vec, hits: list, rechecked: bool):
+    """Save the search's reading and the postings it found (before anyone's filters), for every user."""
+    old = info["entry"] or {}
+    if not info["changed"] and not rechecked:
+        _mem[info["key"]] = old | {"hits": (old.get("hits") or 0) + 1}
+        return
+    if exp.get("source") not in ("llm",) and vec is None:
+        return                                   # nothing worth sharing: the rules are instant anyway
+    now = now_iso()
+    row = {"key": info["key"], "query": query[:300],
+           "understanding": {k: exp.get(k) for k in ("keywords", "source", "model", "llm_filters", "similar_to") if exp.get(k)},
+           "embedding": pack(vec) if vec is not None else old.get("embedding"),
+           "job_ids": [c["id"] for c, _ in hits[:CACHE_IDS]],
+           "created_at": old.get("created_at") or now,
+           "checked_at": now if rechecked or not old else (old.get("checked_at") or now),
+           "hits": (old.get("hits") or 0) + 1}
+    _mem[info["key"]] = row
+    if row["embedding"] and info["key"] not in _recent["keys"] and _recent["at"]:   # findable here at once
+        v = unpack(row["embedding"])[None, :]
+        _recent.update(keys=_recent["keys"] + [info["key"]], queries=_recent["queries"] + [row["query"]],
+                       matrix=v if _recent["matrix"] is None else np.vstack([_recent["matrix"], v]))
+    while len(_mem) > 300:
+        _mem.pop(next(iter(_mem)))
+    try:
+        store().cache_put(row)
+    except Exception as e:
+        log.warning("query cache write failed", extra={"error": f"{type(e).__name__}: {str(e)[:160]}"})
+
+
+def page_status(url: str, client: httpx.Client | None = None) -> bool | None:
+    """True: the page is there. False: the site says it is gone (404 or 410). None: anything else (blocked, rate
+    limited, down, timed out) says nothing about the posting, so it is never counted against it."""
+    from urllib.parse import urlsplit
+    from .company import is_public_host
+    if not is_public_host(urlsplit(url).hostname or ""):
+        return None
+    try:
+        r = (client or httpx).get(url, timeout=6, follow_redirects=True, headers={"User-Agent": "InternRank/2.0"})
+    except Exception:
+        return None
+    return True if r.status_code < 400 else False if r.status_code in (404, 410) else None
+
+
+def recheck(cards: list[dict], deadline: float = 2.0) -> list[str]:
+    """First strike, at search time: ask each feed posting's page whether it still exists, all at once, for at most
+    `deadline` seconds. Returns the ids that are gone (marked gone, hidden at once; deleted at a later refresh if
+    still missing). Board postings are already re-checked by the 6-hourly refresh."""
+    todo = [c for c in cards if c.get("source") in FEED_SOURCES][:20]
+    if not todo:
+        return []
+    pool = ThreadPoolExecutor(max_workers=8)
+    futures = {pool.submit(page_status, c["url"]): c["id"] for c in todo}
+    done, _ = wait(futures, timeout=deadline)
+    pool.shutdown(wait=False, cancel_futures=True)
+    gone = [futures[f] for f in done if f.result() is False]
+    if gone:
+        _hidden.update(gone)
+        try:
+            store().mark_gone(gone, now_iso())
+        except Exception as e:
+            log.warning("could not mark postings gone", extra={"error": f"{type(e).__name__}: {str(e)[:160]}"})
+    return gone
 
 
 def evaluate(card: dict, prefs: dict, profile: dict | None):
@@ -447,7 +739,7 @@ def evaluate(card: dict, prefs: dict, profile: dict | None):
 
 def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dict:
     out = {k: c.get(k) for k in ("id", "title", "company", "url", "source", "source_type", "location_summary",
-                                  "work_mode", "pay_monthly_inr", "pay_status", "deadline", "published_at",
+                                  "work_mode", "pay_monthly_inr", "pay_status", "deadline", "duration_months", "published_at",
                                   "snippet", "internship", "role_type", "first_seen")}
     out["gone_at"] = c.get("gone_at")
     if ev:
@@ -478,6 +770,8 @@ def retrieve(query: str, keywords: list[str], qvec, include_jobs: bool, limit=15
     best_sim = sem[0][1] if sem else 0.0
     for i in order:
         c = INDEX.cards[i]
+        if c["id"] in _hidden:
+            continue
         w = why[i]
         in_title = any(expand.text_has(c["title"].lower(), tt) for tt in title_terms if tt)
         # a hit needs real support: the title says it, the words are really there and rank high, or the meaning is
@@ -497,16 +791,27 @@ def retrieve(query: str, keywords: list[str], qvec, include_jobs: bool, limit=15
 def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, use_llm=True,
            keywords_override=None, ignore_intent=False, keep_rejected=False) -> dict:
     t0 = time.perf_counter()
+    include_jobs = expand.includes_jobs(query)
+    cached = None
     if keywords_override:
         exp, timings = {"keywords": keywords_override, "source": "edited", "llm_filters": {}}, {}
         qvec = query_vector(query)
     else:
-        exp, qvec, timings = _understand_and_embed(query, use_llm)
+        exp, qvec, timings, cached = understand(query, use_llm, include_jobs)
     from_query = {} if ignore_intent else expand.search_filters(query, exp.get("llm_filters", {}))
     prefs = filters.merge(prefs_in) | from_query
     terms = expand.search_terms(query, exp["keywords"]) if not keywords_override else keywords_override
     t1 = time.perf_counter()
-    hits = retrieve(query, terms, qvec, include_jobs=expand.includes_jobs(query))
+    hits = retrieve(query, terms, qvec, include_jobs=include_jobs)
+    # a cached search older than 12 hours asks its feed postings whether they still exist (2 s at most)
+    rechecked, gone_now = False, []
+    if cached and cached["entry"] and age_seconds(cached["entry"].get("checked_at") or 0) >= RECHECK_AFTER:
+        gone_now = recheck([c for c, _ in hits[:40]])
+        hits = [(c, w) for c, w in hits if c["id"] not in gone_now]
+        rechecked = True
+    if cached:
+        remember(query, cached, exp, qvec, hits, rechecked)
+    timings["cache"] = cached["how"] if cached else "edited"
     results, rejected, filtered_out = [], [], 0
     for c, why in hits:
         ev = evaluate(c, prefs, profile)
@@ -521,6 +826,7 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     sort = prefs.get("sort", "relevance")
     if sort != "relevance":
         key = {"stipend": lambda x: -(x["pay_monthly_inr"] or -1), "deadline": lambda x: x["deadline"] or "9999",
+               "duration": lambda x: x.get("duration_months") or 99,
                "newest": lambda x: "".join(chr(255 - ord(ch)) for ch in (x["published_at"] or x["first_seen"] or ""))}.get(sort)
         if key:
             results.sort(key=key)
@@ -544,7 +850,8 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
     return {"query": query, "keywords": terms, "browse": False, "rejected": rejected, "understood_by": exp.get("model") if exp["source"] == "llm" else "rules",
             "from_query": from_query, "total": len(results), "page": page, "page_size": page_size,
             "results": results[start:start + page_size], "filtered_out": filtered_out, "timings_ms": timings,
-            "semantic": qvec is not None,
+            "semantic": qvec is not None, "cache": timings.get("cache"), "rechecked_gone": len(gone_now),
+            "similar_to": exp.get("similar_to"),
             "index": {"built_at": meta.get("built_at"), "jobs": len(INDEX.cards),
                       "sources_ok": sum(1 for v in srcs.values() if v.get("ok")),
                       "sources_failed": sum(1 for v in srcs.values() if not v.get("ok"))}}
@@ -650,23 +957,19 @@ def verify(jid: str) -> dict:
             listed = canonical_url(c["url"]) in urls
             return {"still_listed": listed, "checked_at": now_iso(),
                     "detail": f"{board['ats'].title()} board '{board['slug']}' " + ("still lists it." if listed else "no longer lists it.")}
-        from .company import is_public_host
-        from urllib.parse import urlsplit
-        if not is_public_host(urlsplit(c["url"]).hostname or ""):
-            return {"still_listed": None, "checked_at": now_iso(), "detail": "Not a public address; not checked."}
-        r = httpx.get(c["url"], timeout=8, follow_redirects=True, headers={"User-Agent": "InternRank/2.0"})
-        listed = r.status_code < 400
+        listed = page_status(c["url"])
         return {"still_listed": listed, "checked_at": now_iso(),
-                "detail": f"The posting page answered HTTP {r.status_code}."}
+                "detail": {True: "The posting page is up.", False: "The posting page says it no longer exists (404/410).",
+                           None: "The page could not be checked (blocked, busy or not public)."}[listed]}
     except Exception as e:
         return {"still_listed": None, "checked_at": now_iso(), "detail": f"Could not check: {type(e).__name__}."}
 
 
-REFRESH_EVERY = 10 * 60
+REFRESH_EVERY = 6 * 3600
 
 
 def keep_fresh(stop: threading.Event):
-    """Local app: rebuild the index every 10 minutes in the background (a hosted site uses the cron endpoint)."""
+    """Local app: rebuild the index every 6 hours in the background (a hosted site uses the cron endpoint)."""
     while not stop.is_set():
         try:
             meta = store().meta()
@@ -675,6 +978,25 @@ def keep_fresh(stop: threading.Event):
         except Exception as e:
             log.warning("background refresh failed", extra={"error": f"{type(e).__name__}: {str(e)[:160]}"})
         stop.wait(REFRESH_EVERY)
+
+
+def embed_some(limit=EMBED_PER_RUN) -> dict:
+    """One paced step of filling in embeddings (the scheduler calls it a few times a minute apart: the free tier
+    allows 100 texts and 30K tokens a minute, and 1000 texts a day). Reads only what it needs, not the whole list."""
+    st = store()
+    todo = st.needs_embedding()
+    todo.sort(key=lambda r: str(r.get("published_at") or ""), reverse=True)
+    todo.sort(key=lambda r: not r.get("internship", True))
+    batch = todo[:limit]
+    texts = st.search_texts([r["id"] for r in batch]) if batch else {}
+    batch = [r for r in batch if texts.get(r["id"])]
+    vecs = llm.embed([texts[r["id"]] for r in batch]) if batch else []
+    if vecs:
+        st.set_embeddings({r["id"]: pack(v) for r, v in zip(batch, vecs)})
+        st.bump_version(int(time.time() * 1000))
+        INDEX.invalidate()
+    return {"embedded_now": len(vecs or []), "awaiting_embedding": len(todo) - len(vecs or []),
+            "embed_error": llm.status()["last_error"] if batch and not vecs else None}
 
 
 def embed_backlog(per_minute=90, max_minutes=60) -> int:

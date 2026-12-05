@@ -28,10 +28,12 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 # Gemma 3 27B is no longer listed on the Gemini API docs (checked 4 Dec 2026). Run `python -m app.llm --check`
 # to see which Gemma models your key can call.
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip() or "gemma-4-26b-a4b-it"
-# Self-imposed caps: Google doesn't publish Gemma's per-model limits, so stay well under any plausible free tier.
-LLM_PER_MINUTE = int(os.getenv("LLM_PER_MINUTE", "10") or 10)
+# The other Gemma 4 model on the API: each has its own free quota, so either answers when the other is busy.
+GEMINI_BACKUP_MODEL = os.getenv("GEMINI_BACKUP_MODEL", "").strip() or "gemma-4-31b-it"
+# Caps per model, just under the free tier shown in AI Studio (Dec 2026): 30 requests a minute, 14,400 a day.
+LLM_PER_MINUTE = int(os.getenv("LLM_PER_MINUTE", "28") or 28)
 LLM_THINKING = os.getenv("LLM_THINKING", "minimal").strip() or "minimal"   # minimal | high
-LLM_PER_DAY =int(os.getenv("LLM_PER_DAY", "500") or 500)
+LLM_PER_DAY = int(os.getenv("LLM_PER_DAY", "14000") or 14000)
 DB_PATH = ":memory:" if HOSTED else os.getenv("DB_PATH", "internrank.db")
 SCHEDULE_TIME = os.getenv("SCHEDULE_TIME", "14:00")
 # Demo mode is off by default (live employer boards need no key). DEMO_MODE=1 starts with it on;

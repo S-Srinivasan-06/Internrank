@@ -69,7 +69,7 @@ app.add_middleware(observe.RequestContext)                 # outermost: request 
 HOSTED_ROUTES = {("GET", "/healthz"), ("GET", "/api/status"), ("GET", "/api/filters"),
                  ("GET", "/api/admin/analytics"), ("GET", "/api/query-catalog"), ("GET", "/api/sources/health"),
                  ("POST", "/api/search"), ("POST", "/api/chat"),
-                 ("POST", "/api/cron/refresh")}
+                 ("POST", "/api/cron/refresh"), ("POST", "/api/cron/embed")}
 HOSTED_PREFIXES = ("/api/job/",)
 
 
@@ -720,14 +720,25 @@ def verify_job(jid: str):
     return jobindex.verify(jid)
 
 
-@app.post("/api/cron/refresh")
-def cron_refresh(request: Request):
-    """Called every ~10 minutes by the scheduler (GitHub Actions) with Authorization: Bearer CRON_SECRET."""
+def _cron_allowed(request: Request):
     secret = os.getenv("CRON_SECRET", "")
     sent = request.headers.get("authorization", "").removeprefix("Bearer ")
     if not secret or not hmac.compare_digest(sent.encode(), secret.encode()):
         raise HTTPException(401, "Not allowed.")
+
+
+@app.post("/api/cron/refresh")
+def cron_refresh(request: Request):
+    """Called every 6 hours by the scheduler (GitHub Actions) with Authorization: Bearer CRON_SECRET."""
+    _cron_allowed(request)
     return jobindex.refresh(embed_limit=int(os.getenv("EMBED_PER_RUN", "60")))
+
+
+@app.post("/api/cron/embed")
+def cron_embed(request: Request):
+    """One paced step of filling in embeddings; the scheduler calls it a minute apart after a refresh."""
+    _cron_allowed(request)
+    return jobindex.embed_some(int(os.getenv("EMBED_PER_RUN", "60")))
 
 
 def _ranked(res: dict, limit: int | None = None, offset: int = 0) -> dict:

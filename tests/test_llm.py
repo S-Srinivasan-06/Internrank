@@ -82,9 +82,12 @@ def test_budget_caps_calls(monkeypatch):
     def handler(req):
         calls.append(req)
         return reply('{"ok": 1}')
-    for i in range(4):
+    for i in range(6):
         llm.generate(f"question {i}", client=client(handler))
-    assert len(calls) == 2 and llm.status()["skipped_over_budget"] == 2
+    # each Gemma model has its own quota: two calls each, then both are skipped for the last two questions
+    assert len(calls) == 4 and llm.status()["skipped_over_budget"] == 6       # 2 main-only skips, then 2 + 2
+    assert config.GEMINI_BACKUP_MODEL in str(calls[2].url) and llm.status()["calls_today_by_model"] == {
+        config.GEMINI_MODEL: 2, config.GEMINI_BACKUP_MODEL: 2}
 
 
 def test_quota_errors_fall_back_and_are_reported(monkeypatch):
@@ -109,7 +112,7 @@ def test_wrong_keyword_shape_uses_fallback(keywords):
     assert out["source"] == "synonym_map"
     assert llm.status()["unusable_search_reply"] == 1
     assert llm.status()["bad_json"] == 0
-    assert net.all_stats()["llm"]["ok"] == 1
+    assert net.all_stats()[f"llm:{config.GEMINI_MODEL}"]["ok"] == 1
 
 
 def test_non_scalar_and_truthy_non_boolean_model_filters_are_ignored():
@@ -124,7 +127,8 @@ def test_http_503_attempts_count_separately_from_unusable_replies(monkeypatch):
     monkeypatch.setattr(llm.net.time, "sleep", lambda s: None)
     out = expand.expand("backend intern", client=client(lambda req: httpx.Response(503)))
     assert out["source"] == "synonym_map"
-    assert net.all_stats()["llm"]["http_503"] == 2
-    assert llm.status()["failed"] == 1
+    assert net.all_stats()[f"llm:{config.GEMINI_MODEL}"]["http_503"] == 2       # main model, one retry
+    assert net.all_stats()[f"llm:{config.GEMINI_BACKUP_MODEL}"]["http_503"] == 2  # then the backup, one retry
+    assert llm.status()["failed"] == 2
     assert llm.status()["bad_json"] == 0
     assert llm.status()["unusable_search_reply"] == 0

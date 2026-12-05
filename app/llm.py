@@ -33,8 +33,8 @@ from . import config, net
 API = "https://generativelanguage.googleapis.com/v1beta"
 SOURCE = "llm"
 _lock = threading.Lock()
-_minute: deque[float] = deque()
-_day = {"date": None, "count": 0}
+_minute: dict[str, deque] = {}             # per model: each Gemma model has its own free quota
+_day = {"date": None, "count": {}}
 _memo: OrderedDict[str, tuple[float, str]] = OrderedDict()
 _stats = {"calls": 0, "answered_from_memory": 0, "skipped_over_budget": 0, "failed": 0, "bad_json": 0, "unusable_search_reply": 0,
           "last_ms": None, "last_error": None}
@@ -49,46 +49,69 @@ def model() -> str:
     return config.GEMINI_MODEL
 
 
-def _within_budget(now: float) -> bool:
+def _within_budget(now: float, name: str) -> bool:
     today = datetime.now(timezone.utc).date().isoformat()
     if _day["date"] != today:
-        _day.update(date=today, count=0)
-    while _minute and now - _minute[0] > 60:
-        _minute.popleft()
-    return len(_minute) < config.LLM_PER_MINUTE and _day["count"] < config.LLM_PER_DAY
+        _day.update(date=today, count={})
+    q = _minute.setdefault(name, deque())
+    while q and now - q[0] > 60:
+        q.popleft()
+    return len(q) < config.LLM_PER_MINUTE and _day["count"].get(name, 0) < config.LLM_PER_DAY
+
+
+def models_to_try(model_name: str | None) -> list[str]:
+    """The model asked for; with none named, the main Gemma model and then the backup one."""
+    if model_name:
+        return [model_name]
+    return list(dict.fromkeys([model(), config.GEMINI_BACKUP_MODEL]))
 
 
 def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
              client: httpx.Client | None = None, api_key: str | None = None,
              image: tuple[str, bytes] | None = None, model_name: str | None = None,
              timeout: float = 20, retries: int = 1) -> str | None:
-    """Plain-text answer, or None (no key, over budget, model unavailable, error). Callers must handle None."""
+    """Plain-text answer, or None (no key, over budget, model unavailable, error). Callers must handle None.
+    With no model named, a busy or failing main model hands the same prompt to the backup model."""
     key = config.GEMINI_API_KEY if api_key is None else api_key
     if not key:
         return None
-    now = time.time()
     with _lock:
         hit = _memo.get(prompt) if image is None and model_name is None else None
-        if hit and now - hit[0] < MEMO_SECONDS:
+        if hit and time.time() - hit[0] < MEMO_SECONDS:
             _stats["answered_from_memory"] += 1
             return hit[1]
-        if not _within_budget(now):
+    for name in models_to_try(model_name):
+        text = _generate_once(prompt, name, key, max_tokens, temperature, client, image, timeout, retries)
+        if text is not None:
+            if image is None and model_name is None:
+                with _lock:
+                    _memo[prompt] = (time.time(), text)
+                    while len(_memo) > MEMO_MAX:
+                        _memo.popitem(last=False)
+            return text
+    return None
+
+
+def _generate_once(prompt, name, key, max_tokens, temperature, client, image, timeout, retries) -> str | None:
+    now = time.time()
+    with _lock:
+        if not _within_budget(now, name):
             _stats["skipped_over_budget"] += 1
             return None
-        _minute.append(now)
-        _day["count"] += 1
+        _minute[name].append(now)
+        _day["count"][name] = _day["count"].get(name, 0) + 1
         _stats["calls"] += 1
     parts = [{"text": prompt}]
     if image:
         mime, data = image
         parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode("ascii")}})
     generation = {"temperature": temperature, "maxOutputTokens": max_tokens}
-    if (model_name or model()).startswith("gemma-4"):
+    if name.startswith("gemma-4"):
         generation["thinkingConfig"] = {"thinkingLevel": config.LLM_THINKING}
     c = client or httpx.Client(timeout=timeout)
     t0 = time.perf_counter()
     try:
-        r = net.post(c, SOURCE, f"{API}/models/{model_name or model()}:generateContent", retries=retries,
+        r = net.post(c, f"{SOURCE}:{name}", f"{API}/models/{name}:generateContent", retries=retries,  # breaker per model
                      headers={"x-goog-api-key": key},
                      json={"contents": [{"role": "user", "parts": parts}],
                            "generationConfig": generation})
@@ -108,10 +131,6 @@ def generate(prompt: str, *, max_tokens: int = 400, temperature: float = 0.2,
             c.close()
     with _lock:
         _stats["last_ms"] = round((time.perf_counter() - t0) * 1000)
-        if image is None and model_name is None:
-            _memo[prompt] = (now, text)
-        while len(_memo) > MEMO_MAX:
-            _memo.popitem(last=False)
     return text
 
 
@@ -137,7 +156,7 @@ def embed(texts: list[str], *, query: bool = False, client: httpx.Client | None 
                          headers={"x-goog-api-key": config.GEMINI_API_KEY},
                          json={"requests": [{"model": f"models/{EMBED_MODEL}", "taskType": task,
                                              "outputDimensionality": EMBED_DIMS,
-                                             "content": {"parts": [{"text": t[:2000]}]}} for t in chunk]})
+                                             "content": {"parts": [{"text": t[:1200]}]}} for t in chunk]})
             if r.status_code != 200:
                 raise RuntimeError(f"HTTP {r.status_code}: {_api_error(r)}")
             out += [e["values"] for e in r.json()["embeddings"]]
@@ -198,14 +217,16 @@ def record_unusable_search_reply():
 
 def status() -> dict:
     with _lock:
-        return {"enabled": enabled(), "model": model(), "calls_today": _day["count"] if _day["date"] else 0,
+        return {"enabled": enabled(), "model": model(), "backup_model": config.GEMINI_BACKUP_MODEL,
+                "calls_today": sum(_day["count"].values()) if _day["date"] else 0,
+                "calls_today_by_model": dict(_day["count"]) if _day["date"] else {},
                 "limits": {"per_minute": config.LLM_PER_MINUTE, "per_day": config.LLM_PER_DAY}, **_stats}
 
 
 def reset():
     with _lock:
         _minute.clear()
-        _day.update(date=None, count=0)
+        _day.update(date=None, count={})
         _memo.clear()
         for k in _stats:
             _stats[k] = 0 if isinstance(_stats[k], int) else None

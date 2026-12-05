@@ -30,6 +30,10 @@ Card:
  "snippet": "first ~220 chars", "internship": true}
 ```
 
+## POST /api/cron/refresh, POST /api/cron/embed
+Bearer `CRON_SECRET`. `refresh` rebuilds the job index and embeds up to 60 postings; `embed` embeds the next 60
+(call it a minute or more apart). Both return counts, and `embed_error` when Google refuses.
+
 ## GET /api/job/{id}
 Card plus `"text"` (full posting text), `"checks"` (every check: rule, result pass|fail|unknown, detail, evidence, active), `"facts"`.
 ## GET /api/job/{id}/verify

@@ -262,13 +262,40 @@ def _posting_wide_period(text: str) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+_NUMWORD = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8, "ten": 10, "twelve": 12,
+            "sixteen": 16, "twenty": 20}
+_DUR = re.compile(r"\b(\d{1,2}|one|two|three|four|five|six|eight|ten|twelve|sixteen|twenty)"
+                  r"(?:\s*(?:-|–|—|to)\s*(\d{1,2}))?\+?[\s-]*(months?|weeks?)\b", re.I)
+_DUR_CONTEXT = re.compile(r"intern|co-?op|program|programme|duration|term|placement|fellowship|apprentice|tenure", re.I)
+_DUR_NOT = re.compile(r"^\s*(?:of\s+(?:\w+\s+){0,2}experience|experience|notice|ago|old|in advance|prior|before)", re.I)
+
+
+def parse_duration(text: str) -> dict:
+    """How long the role lasts, in months ("12-week internship", "3-6 months", "six month co-op"). A period that is
+    experience asked for, notice or an age ("2+ years of experience", "posted 3 weeks ago") is not a duration."""
+    for m in _DUR.finditer(text or ""):
+        if _DUR_NOT.search(text[m.end():m.end() + 30]):
+            continue
+        around = text[max(0, m.start() - 70):m.end() + 50]
+        if not _DUR_CONTEXT.search(around):
+            continue
+        lo = int(_NUMWORD.get(m.group(1).lower(), m.group(1)))
+        hi = int(m.group(2)) if m.group(2) else lo
+        per = 1 / 4.33 if m.group(3).lower().startswith("week") else 1
+        if not 0 < lo <= hi or hi * per > 24:
+            continue
+        return {"months": round(lo * per, 1), "max_months": round(hi * per, 1), "evidence": m.group(0)}
+    return {"months": None, "max_months": None, "evidence": None}
+
+
 def extract(title: str, text: str, today: date) -> dict:
     blob = f"{title}. {text}"
     # a summer named in the title is the role's own; years elsewhere in the body don't widen it
     start = parse_start(title) if SUMMER.search(title.lower()) else parse_start(blob)
     return {**listing_dates(text), "pay": parse_pay(blob), "location": parse_location(blob), "start": start,
             "visa": parse_visa(blob), "opening": parse_opening(blob, today),
-            "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob)}
+            "role_type": role_type(title, text), "campus": campus_flags(blob), "batch": batch_years(blob),
+            "duration": parse_duration(blob)}
 
 
 # a month or season before the year: "December 2027", "Spring 2028", "spring/summer 2028"

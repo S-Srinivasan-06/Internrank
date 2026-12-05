@@ -199,7 +199,9 @@ def test_expansion_llm_one_call_and_fallback(monkeypatch):
     from app import llm
     llm.reset()
     out = expand.expand("AI agent intern", client=httpx.Client(transport=httpx.MockTransport(boom)))
-    assert out["source"] == "synonym_map" and len(calls) == 3          # one retry on 500, then the local rules
+    # one retry on 500, then the same prompt to the backup Gemma model (also one retry), then the local rules
+    assert out["source"] == "synonym_map" and len(calls) == 5
+    assert config.GEMINI_BACKUP_MODEL in str(calls[3].url) and config.GEMINI_BACKUP_MODEL in str(calls[4].url)
 
 
 # ---------- Brave provider (mocked HTTP; the live API is not reachable from CI)

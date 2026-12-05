@@ -1,9 +1,10 @@
-# Rebuilds the shared job list every 10 minutes. Needs the repository secret CRON_SECRET, with the same value as
-# CRON_SECRET in Vercel (Settings > Secrets and variables > Actions).
+# Rebuilds the shared job list every 6 hours, then fills in embeddings a minute apart (the free embedding tier
+# allows 100 texts and 30K tokens a minute, 1000 texts a day). Needs the repository secret CRON_SECRET, with the
+# same value as CRON_SECRET in Vercel (Settings > Secrets and variables > Actions).
 name: Refresh job index
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "0 */6 * * *"
   workflow_dispatch: {}
 permissions: {}
 concurrency:
@@ -11,12 +12,22 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Call the refresh endpoint
+      - name: Refresh the job list
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$CRON_SECRET" ]; then echo "::warning::CRON_SECRET repository secret is not set yet; skipping"; exit 0; fi
           curl --fail-with-body --silent --show-error --max-time 120 -X POST \
             -H "Authorization: Bearer $CRON_SECRET" https://internrank.vercel.app/api/cron/refresh
+      - name: Fill in embeddings, a minute apart
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then exit 0; fi
+          for i in 1 2; do
+            sleep 65
+            echo; curl --fail-with-body --silent --show-error --max-time 60 -X POST \
+              -H "Authorization: Bearer $CRON_SECRET" https://internrank.vercel.app/api/cron/embed
+          done

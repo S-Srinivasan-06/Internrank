@@ -555,6 +555,9 @@ async function saveFilters(body) {
     const active = Object.keys(defaults).filter(k => !["sort", "strict", "hide_removed"].includes(k)
       && JSON.stringify(next[k]) !== JSON.stringify(defaults[k])).length;
     showFilters({ ...state.filterSettings, filters: next, active });
+    // hosted: the filters live in this page, so run the search again with them (a repeat search is served from
+    // the shared cache: no model call)
+    if (state.query && $("#q").value.trim()) runSearch();
     return;
   }
   try {

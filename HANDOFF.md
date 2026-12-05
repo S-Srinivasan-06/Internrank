@@ -323,3 +323,8 @@ the ETH letter, and any ECG work (none found, so none claimed).
   States, European "5.000" read as 5, pay period stated elsewhere in a posting, hard-coded reference list mixed into
   live results, 300 of 381 internships "matching" one query, small-screen header and search box. See `docs/SPEED.md`.
   Not tested: signing in on the live site; the Supabase index tables; the new build on Vercel.
+- 2026-12-05 Claude Code: shared query cache in Supabase (`query_cache`; repeat and same-meaning searches skip the
+  model), 6-hourly refresh with paced embedding (`/api/cron/embed`), 12-hour feed re-check at search time and
+  two-strike deletion, duration sort, per-model Gemma budgets with the 31B model as backup, embedding model switched
+  to gemini-embedding-2 (001's daily quota ran out). Fixed: on the live site a filter or sort change never re-ran the
+  search; any HTTP 4xx/5xx counted as "posting removed". See `docs/SPEED.md`. Needs: the query_cache SQL run once.
