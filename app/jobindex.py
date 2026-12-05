@@ -34,7 +34,7 @@ import httpx
 import numpy as np
 
 from . import config, engine, expand, facts, filters, llm, rules
-from .canon import canonical_url, host_of, source_type
+from .canon import SOURCE_RANK, canonical_url, host_of, source_type
 from .expand import fts_query
 from .sources import INTERN_RE
 
@@ -390,6 +390,21 @@ def collect(boards, client=None, deadline=FETCH_DEADLINE):
     return leads, report, round(time.perf_counter() - t0, 1)
 
 
+PERIOD_WORD = {"hour": "hour", "day": "day", "week": "week", "month": "month", "year": "year", "total": "in total"}
+
+
+def pay_text(pay: dict) -> str | None:
+    """The employer's own figure ("USD 46/hour", "EUR 5,000-6,250/month") when it isn't already rupees a month, so
+    the card can show it beside the approximate ₹/month used for sorting."""
+    if pay.get("status") != "known" or not pay.get("min"):
+        return None
+    cur, per = pay.get("currency") or "INR", pay.get("period") or "month"
+    if cur == "INR" and per == "month":
+        return None
+    amount = f"{pay['min']:,.0f}" + (f"-{pay['max']:,.0f}" if pay.get("max") and pay["max"] != pay["min"] else "")
+    return f"{cur} {amount}" + (f"/{PERIOD_WORD.get(per, per)}" if per != "total" else " in total")
+
+
 def build_row(lead: dict, today) -> dict:
     f = facts.apply_structured(facts.extract(lead["title"], lead.get("text") or "", today), lead.get("structured"), today)
     url = lead["url"]
@@ -399,6 +414,7 @@ def build_row(lead: dict, today) -> dict:
             "facts": f, "pay_monthly_inr": f["pay"].get("monthly_inr"), "pay_status": f["pay"]["status"],
             "deadline": f["opening"].get("deadline"), "location_summary": engine.location_summary(f),
             "duration_months": (f.get("duration") or {}).get("months"),
+            "pay_text": pay_text(f["pay"]),
             "work_mode": f["location"]["mode"], "role_type": f["role_type"],
             "published_at": lead.get("published_at"), "snippet": " ".join(text.split())[:220],
             # board postings carry no flag: decide from the title or commitment, never assume
@@ -741,9 +757,10 @@ def evaluate(card: dict, prefs: dict, profile: dict | None):
 
 def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dict:
     out = {k: c.get(k) for k in ("id", "title", "company", "url", "source", "source_type", "location_summary",
-                                  "work_mode", "pay_monthly_inr", "pay_status", "deadline", "duration_months", "published_at",
+                                  "work_mode", "pay_monthly_inr", "pay_status", "deadline", "duration_months", "published_at", "pay_text",
                                   "snippet", "internship", "role_type", "first_seen")}
     out["gone_at"] = c.get("gone_at")
+    out["opens_at"] = (c.get("facts") or {}).get("opens_at")
     if ev:
         out["status"] = ev["status"]
         out["reasons"] = [{"rule": x["rule"], "result": x["result"], "detail": x["detail"]}
@@ -826,15 +843,7 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
         blob = f"{c['title']}".lower()
         why["keyword_hits"] = [k for k in terms if expand.text_has(blob, expand.fts_terms(k))][:4]
         results.append(public_card(c, ev, why))
-    sort = prefs.get("sort", "relevance")
-    if sort != "relevance":
-        key = {"stipend": lambda x: -(x["pay_monthly_inr"] or -1), "deadline": lambda x: x["deadline"] or "9999",
-               "duration": lambda x: x.get("duration_months") or 99,
-               "newest": lambda x: "".join(chr(255 - ord(ch)) for ch in (x["published_at"] or x["first_seen"] or ""))}.get(sort)
-        if key:
-            results.sort(key=key)
-    # matches first, then the ones to verify, keeping relevance order inside each
-    results.sort(key=lambda x: x["status"] != "match")
+    order(results, prefs.get("sort", "relevance"))
     timings["retrieve"] = round((time.perf_counter() - t1) * 1000)
     timings["total"] = round((time.perf_counter() - t0) * 1000)
     meta = INDEX.meta or {}
@@ -861,6 +870,33 @@ def search(query: str, prefs_in: dict, *, profile=None, page=1, page_size=25, us
             "index": {"built_at": meta.get("built_at"), "jobs": len(INDEX.cards),
                       "sources_ok": sum(1 for v in srcs.values() if v.get("ok")),
                       "sources_failed": sum(1 for v in srcs.values() if not v.get("ok"))}}
+
+
+def _desc(s: str) -> str:
+    return "".join(chr(0x10FFFF - ord(ch)) for ch in s)
+
+
+SORT_KEYS = {
+    # unknown values always last; a closed deadline after every open one
+    "stipend": lambda x, today: (x.get("pay_monthly_inr") is None, -(x.get("pay_monthly_inr") or 0)),
+    "deadline": lambda x, today: (not x.get("deadline"), (x.get("deadline") or "") < today, x.get("deadline") or ""),
+    "duration": lambda x, today: (x.get("duration_months") is None, x.get("duration_months") or 0),
+    # upcoming openings soonest first, then those already open, then no date
+    "opening": lambda x, today: ((0, x["opens_at"]) if (x.get("opens_at") or "") > today
+                                 else (1, "") if x.get("opens_at") else (2, "")),
+    "newest": lambda x, today: (not (x.get("published_at") or x.get("first_seen")),
+                                _desc(str(x.get("published_at") or x.get("first_seen") or ""))),
+}
+
+
+def order(results: list[dict], sort: str, today=None) -> list[dict]:
+    """The sort contract: the chosen key, then direct postings before reposts, then a fixed id, so equal values keep
+    the same order across reloads and pages. Relevance keeps retrieval order. Matches before To verify."""
+    today = str(today or engine.today_ist())[:10]
+    if sort in SORT_KEYS:
+        results.sort(key=lambda x: (SORT_KEYS[sort](x, today), SOURCE_RANK.get(x.get("source_type"), 0), str(x["id"])))
+    results.sort(key=lambda x: x.get("status") != "match")
+    return results
 
 
 def browse(prefs_in: dict, *, profile=None, page=1, page_size=25) -> dict:

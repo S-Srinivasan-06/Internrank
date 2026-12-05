@@ -30,3 +30,24 @@ def test_known_modes_pass_or_fail_and_several_modes_mean_either():
     assert filters.classify(item, {"work_mode": ["hybrid", "onsite"]}) == ([], [])
     hybrid = item | {"facts": item["facts"] | {"location": {"mode": "hybrid", "country": "IN", "remote_allowed": None}}}
     assert filters.classify(hybrid, {"work_mode": "hybrid"}) == ([], [])
+
+
+def test_sort_contract_known_first_ties_stable_unknown_last():
+    from app import jobindex
+    rows = [{"id": "d", "status": "match", "source_type": "ats", "pay_monthly_inr": None},
+            {"id": "c", "status": "match", "source_type": "aggregator", "pay_monthly_inr": 90000},   # higher-paid repost
+            {"id": "b", "status": "match", "source_type": "ats", "pay_monthly_inr": 50000},          # lower-paid direct
+            {"id": "a2", "status": "match", "source_type": "ats", "pay_monthly_inr": 50000},         # equal stipend
+            {"id": "v", "status": "needs_verification", "source_type": "ats", "pay_monthly_inr": 99000}]
+    once = [r["id"] for r in jobindex.order(list(rows), "stipend")]
+    assert once == ["c", "a2", "b", "d", "v"]                    # amount wins over source; ties by id; unknown last
+    assert [r["id"] for r in jobindex.order(list(reversed(rows)), "stipend")] == once      # same after reload
+    dl = [{"id": "x", "status": "match", "deadline": "2020-01-01"}, {"id": "y", "status": "match", "deadline": None},
+          {"id": "z", "status": "match", "deadline": "2099-01-01"}]
+    assert [r["id"] for r in jobindex.order(dl, "deadline")] == ["z", "x", "y"]          # closed after open, none last
+
+
+def test_pay_text_shows_the_employers_figure():
+    from app import jobindex
+    assert jobindex.pay_text({"status": "known", "min": 46, "max": 46, "currency": "USD", "period": "hour"}) == "USD 46/hour"
+    assert jobindex.pay_text({"status": "known", "min": 40000, "currency": "INR", "period": "month"}) is None

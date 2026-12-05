@@ -686,10 +686,14 @@ def _reference_list(body):
     from .reference_jobs import ReferenceJobs
     temp = Store(":memory:")
     try:
-        res = engine.search(temp, ReferenceJobs(), [], body.filters)
+        f = dict(body.filters or {})
+        if f.get("sort") in (None, "relevance"):        # no words to rank by: the next opening date first
+            f["sort"] = "opening"
+        res = engine.search(temp, ReferenceJobs(), [], f)
     finally:
         temp.db.close()
     return {"keywords": [], "browse": True, "expansion_source": "reference", "from_query": {}, "warnings": [],
+            "sort_used": f["sort"],
             "page": 1, "page_size": 50, "candidate_ids": [],
             "totals": {k: len(res[k]) for k in ("match", "needs_verification", "rejected")}, **_ranked(res)}
 

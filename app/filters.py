@@ -42,14 +42,14 @@ DEFAULTS: dict = {
     "min_fit": 0,                  # needs a résumé; 0 = off
     "hide_applied": False,
     "hide_removed": True,          # postings their board no longer lists (filled or taken down)
-    "sort": "relevance",           # relevance | stipend | deadline | newest | duration | fit
+    "sort": "relevance",           # relevance | stipend | deadline | newest | duration | opening | fit
 }
 ORIGINAL_RULES = DEFAULTS | {
     "paid_only": True, "off_campus": True, "min_stipend_engineering": config.FLOOR_ENGINEERING,
     "min_stipend_research": config.FLOOR_RESEARCH, "remote_india": True, "summer_year": next_summer(),
     "visa_if_overseas": True, "open_only": True, "my_batch": True}
 SOURCE_TYPES = ("direct", "ats", "university", "aggregator")
-SORTS = ("relevance", "stipend", "deadline", "newest", "duration", "fit")
+SORTS = ("relevance", "stipend", "deadline", "newest", "duration", "opening", "fit")
 
 # rule filter -> the check(s) in rules.py it turns on
 RULE_OF = {"paid_only": ["Paid"], "off_campus": ["Off-campus"], "remote_india": ["Work from India"],
@@ -249,9 +249,13 @@ def sort_key(sort: str, fits: dict[int, int | None]):
 
     return {
         "relevance": lambda it: it.get("score", 0),
-        "stipend": lambda it: -(it.get("pay_monthly_inr") or -1),
-        "deadline": lambda it: it.get("deadline") or "9999-12-31",
+        "stipend": lambda it: (it.get("pay_monthly_inr") is None, -(it.get("pay_monthly_inr") or 0)),
+        "deadline": lambda it: (not it.get("deadline"), (it.get("deadline") or "") < date.today().isoformat(),
+                                it.get("deadline") or ""),
+        "opening": lambda it: ((0, it["facts"]["opens_at"]) if (it["facts"].get("opens_at") or "") > date.today().isoformat()
+                               else (1, "") if it["facts"].get("opens_at") else (2, "")),
         "newest": newest,
-        "duration": lambda it: ((it.get("facts") or {}).get("duration") or {}).get("months") or 99,   # shortest first
+        "duration": lambda it: ((((it.get("facts") or {}).get("duration") or {}).get("months") is None),
+                                (((it.get("facts") or {}).get("duration") or {}).get("months") or 0)),   # shortest first
         "fit": lambda it: -(fits.get(it["id"]) if fits.get(it["id"]) is not None else -1),
     }[sort if sort in SORTS else "relevance"]
