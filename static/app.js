@@ -145,7 +145,16 @@ function appFor(j) {
   return state.apps.find(a => (a.listing_id && a.listing_id === j.id && !state.status?.hosted) || (a.url && urlKey(a.url) === k));
 }
 function otherAppsAt(j, own) { const c = coKey(j.company); return state.apps.filter(a => a !== own && coKey(a.company) === c).length; }
+// on the public site an application is saved to your account, so ticking it asks you to sign in first
+const needsLogin = () => !!state.status?.accounts && !accessToken;
+function askLogin(job) {
+  state.pendingMark = job || null;
+  accountMode(false);
+  message("#account-message", job ? `Sign in to save your application for ${job.title}.` : "Sign in to save your applications.");
+  $("#login-sheet").showModal(); $("#account-email").focus();
+}
 async function markApplied(j) {
+  if (needsLogin()) { render(true); return askLogin(j); }
   if (state.status?.hosted) {
     const today = new Date().toISOString().slice(0, 10);
     state.apps.push({ id: Date.now(), company: j.company, role: j.title, url: j.url, status: "Applied", applied_on: today,
@@ -242,7 +251,8 @@ function render(quiet = false) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === state.tab));
   const total = r.totals?.[state.tab];
   const shown = Math.min(r[state.tab]?.length || 0, 50);
-  $("#tab-help").textContent = total > shown ? "Showing " + shown + " of " + total + " from configured sources." : HELP[state.tab];
+  $("#tab-help").textContent = total > shown ? "Showing " + shown + " of " + total + " from configured sources."
+    : state.tab === "applied" && state.status?.hosted ? "Everything you have applied to." : HELP[state.tab];
   const w = ["match", "needs_verification"].includes(state.tab) ? (state.warnings || []) : [];
   $("#warnings").hidden = !w.length;
   $("#warnings").innerHTML = w.length ? `<b>Some sources failed</b> (others still searched): ${w.map(esc).join(" · ")}` : "";
@@ -726,6 +736,7 @@ $("#list").addEventListener("submit", async e => {
   e.preventDefault();
   const f = new FormData(e.target), body = { company: f.get("company").trim(), role: f.get("role").trim() };
   if (f.get("url").trim()) body.url = f.get("url").trim();
+  if (needsLogin()) return askLogin(null);          // what was typed stays in the form
   if (state.status?.hosted) {
     const today = new Date().toISOString().slice(0, 10);
     state.apps.push({ id: Date.now(), ...body, status: "Applied", applied_on: today, next_step: "", next_date: "", history: [{ status: "Applied", at: today }], updated: Date.now() });
@@ -1183,7 +1194,7 @@ function accountMode(create) {
   $("#account-mode").textContent = create ? "Back to sign in" : "Create an account";
   message("#account-message", "");
 }
-$("#open-login").onclick = () => { accountMode(false); $("#login-sheet").showModal(); $("#account-email").focus(); };
+$("#open-login").onclick = () => { state.pendingMark = null; accountMode(false); $("#login-sheet").showModal(); $("#account-email").focus(); };
 $("#account-mode").onclick = () => accountMode(!signup);
 $("#password-toggle").onclick = e => {
   const password = $("#account-password");
@@ -1204,10 +1215,12 @@ $("#account-form").addEventListener("submit", async e => {
       message("#account-message", result.message);
     } else {
       accessToken = (await api("/api/account/login", { method: "POST", body })).access_token;
+      const pending = state.pendingMark; state.pendingMark = null;
       $("#login-sheet").close();
       syncAccountButtons();
-      openProfile();
-      syncApps();
+      if (!pending) openProfile();
+      await syncApps();                              // first, so the account's list can't overwrite the new tick
+      if (pending && accessToken && !appFor(pending)) markApplied(pending);
     }
   } catch (err) {
     message("#account-message", err.message, true);
@@ -1217,6 +1230,7 @@ $("#account-form").addEventListener("submit", async e => {
   }
 });
 $("#account-logout").onclick = signOut;
+$("#login-sheet").addEventListener("close", () => { state.pendingMark = null; });     // closed without signing in
 $("#open-profile").onclick = openProfile;
 function openUpload() {
   if (state.status.accounts && !accessToken) return;

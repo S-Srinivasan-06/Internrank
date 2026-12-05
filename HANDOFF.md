@@ -344,3 +344,4 @@ the ETH letter, and any ECG work (none found, so none claimed).
 - 2026-12-05 Claude Code: wider layout (postings in two columns on wide screens), Companies view as cards tagged by the role areas read from titles, selected filter tags fold after four. Not deployed.
 - 2026-12-05 Claude Code: on wide screens the filter panel collapses like a sidebar and is remembered; postings add columns to fill the space. Fixed unreadable near-deadline tags and cramped filter counts. Not deployed.
 - 2026-12-05 Claude Code: amber accent in the filter panel, View by and Applications as matching switches, name shown on phones, reference note removed. Not deployed.
+- 2026-12-05 Claude Code: on the public site, marking a job applied while signed out opens sign-in first and saves it afterwards (completion after sign-in not tried live).
