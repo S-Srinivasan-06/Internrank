@@ -6,7 +6,9 @@ function discoverySource(listing) {
 
 const state = { query: "", keywords: [], source: "", results: { match: [], needs_verification: [], rejected: [] },
                 tab: "match", saved: [], status: null, newIds: new Set(),
-                inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null, cards: new Map() };
+                inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null, cards: new Map(), tombs: [], synced: false,
+                by: localStorage.getItem("ir.by") || "postings", coSort: localStorage.getItem("ir.cosort") || "count",
+                openCos: new Set(), countryNames: new Map(), catalog: null, draft: null };
 const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
 // Small line icons (one colour, currentColor), instead of text glyphs.
@@ -121,8 +123,30 @@ const fmtShort = iso => new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateStr
 // ---------- applications: the server tracker locally; this browser's storage on the public site
 const urlKey = u => String(u || "").replace(/^https?:\/\/(www\.)?/i, "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
 const coKey = c => String(c || "").toLowerCase().replace(/\(.*?\)|[^a-z0-9]+/g, "");
-const hostedApps = () => { try { return JSON.parse(localStorage.getItem("ir.apps") || "[]"); } catch { return []; } };
-const saveHostedApps = () => localStorage.setItem("ir.apps", JSON.stringify(state.apps));
+const browserApps = () => { try { return JSON.parse(localStorage.getItem("ir.apps") || "[]"); } catch { return []; } };
+// removals are kept as "deleted" entries so another device can't bring them back
+function setApps(list) { state.apps = list.filter(a => !a.deleted); state.tombs = list.filter(a => a.deleted); }
+const allApps = () => [...state.apps, ...state.tombs];
+let syncTimer = null;
+function saveHostedApps() {
+  if (!state.synced) return localStorage.setItem("ir.apps", JSON.stringify(allApps()));
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncApps, 600);
+}
+function dropApp(a) { state.apps = state.apps.filter(x => x !== a); state.tombs.push({ ...a, deleted: true, updated: Date.now() }); saveHostedApps(); render(true); }
+async function syncApps() {
+  if (!accessToken) return;
+  const token = accessToken;
+  const local = state.synced ? allApps() : [...allApps(), ...browserApps()];
+  try {
+    const r = await api("/api/account/applications", { method: "PUT", body: { items: local.map(a => ({ ...a, updated: a.updated || a.id || 0 })) } });
+    if (token !== accessToken) return;
+    setApps(r.items); state.synced = true; state.syncError = false; localStorage.removeItem("ir.apps");
+  } catch (e) {                                          // not set up yet, or offline: keep it in this browser
+    if (token !== accessToken) return;
+    state.synced = false; state.syncError = true; localStorage.setItem("ir.apps", JSON.stringify(allApps()));
+  }
+  render(true);
+}
 function appFor(j) {
   const k = urlKey(j.url);
   return state.apps.find(a => (a.listing_id && a.listing_id === j.id && !state.status?.hosted) || (a.url && urlKey(a.url) === k));
@@ -132,7 +156,7 @@ async function markApplied(j) {
   if (state.status?.hosted) {
     const today = new Date().toISOString().slice(0, 10);
     state.apps.push({ id: Date.now(), company: j.company, role: j.title, url: j.url, status: "Applied", applied_on: today,
-                      next_step: "", next_date: "", history: [{ status: "Applied", at: today }] });
+                      next_step: "", next_date: "", history: [{ status: "Applied", at: today }], updated: Date.now() });
     saveHostedApps(); render(true); toast(`Marked applied: ${j.title}`); return;
   }
   try { const r = await api("/api/applications", { method: "POST", body: { listing_id: j.id } }); state.lastExport = r.export; await loadApps(); }
@@ -140,7 +164,7 @@ async function markApplied(j) {
 }
 async function unmarkApplied(a) {
   if (!confirm(`Remove “${a.role}” at ${a.company} from your applications?`)) { render(true); return; }
-  if (state.status?.hosted) { state.apps = state.apps.filter(x => x !== a); saveHostedApps(); render(true); return; }
+  if (state.status?.hosted) return dropApp(a);
   const r = await api(`/api/applications/${a.id}`, { method: "DELETE" }); state.lastExport = r.export; await loadApps();
 }
 
@@ -159,7 +183,10 @@ async function loadInbox(more = false) {
   state.inbox = { ...state.inbox, items: more ? state.inbox.items.concat(r.items) : r.items, total: r.total };
   render();
 }
-async function loadApps() { state.apps = state.status?.hosted ? hostedApps() : await api("/api/applications"); render(); }
+async function loadApps() {
+  if (state.status?.hosted) setApps(browserApps()); else state.apps = await api("/api/applications");
+  render();
+}
 function inboxView() {
   const { items, total, source } = state.inbox;
   const pick = `<div class="inbox-src seg"><label><input type="radio" name="inbox-src" value="agent" ${source === "agent" ? "checked" : ""}><span>From agents</span></label>
@@ -194,14 +221,16 @@ function appliedView() {
   const companies = Object.values(groups).sort((x, y) => when(x[0]) < when(y[0]) ? -1 : 1);
   const html = companies.map(list => { const next = list.find(a => a.next_date);
     return `<details class="app-co" open><summary><b>${esc(list[0].company)}</b><span class="muted">${list.length} application${list.length > 1 ? "s" : ""}${next ? ` · Next: ${esc(next.next_step || next.role)} · ${esc(fmtShort(next.next_date))}${next.next_date < today ? " (overdue)" : ""}` : ""}</span></summary>${list.map(row).join("")}</details>`; }).join("");
-  const where = state.status?.hosted ? `<p class="fine">Saved in this browser only. Tick “Applied” on any posting, or add one here.</p>` : "";
+  const where = !state.status?.hosted ? "" : `<p class="fine">${state.synced ? "Saved to your account, so it follows you between devices." :
+    state.syncError ? "Account sync isn't available right now: saved in this browser." :
+    `Saved in this browser only.${state.status.accounts ? " Sign in to keep it across devices." : ""}`}</p>`;
   return add + where + (html || `<div class="empty">No applications yet. Tick “Applied” on a posting, or add one above.</div>`) + exportNote();
 }
 async function patchApp(aid, body) {
   const a = state.apps.find(x => x.id === aid), before = { ...a };
   if (state.status?.hosted) {
     if (body.status && body.status !== a.status) (a.history ||= []).push({ status: body.status, at: new Date().toISOString().slice(0, 10) });
-    Object.assign(a, body); saveHostedApps(); render(true); return;
+    Object.assign(a, body, { updated: Date.now() }); saveHostedApps(); render(true); return;
   }
   Object.assign(a, body); render(true);                   // optimistic: show it now, undo if the server refuses
   try { const r = await api(`/api/applications/${aid}`, { method: "PATCH", body });
@@ -209,6 +238,8 @@ async function patchApp(aid, body) {
   catch (e) { Object.assign(a, before); render(true); toast("Not saved: " + e.message); }
 }
 function render(quiet = false) {
+  document.querySelector(".view-by").hidden = !["match", "needs_verification"].includes(state.tab);
+  $("#co-sort").hidden = state.by !== "companies";
   const r = state.results;
   $("#c-match").textContent = r.totals?.match ?? r.match.length;
   $("#c-verify").textContent = r.totals?.needs_verification ?? r.needs_verification.length;
@@ -251,20 +282,58 @@ function render(quiet = false) {
       ? `No confirmed matches. ${nVerify} posting${nVerify > 1 ? "s don't" : " doesn't"} say enough to confirm your filters.<br><button type="button" class="btn btn-sm" data-act="verify">Review ${nVerify} lead${nVerify > 1 ? "s" : ""}</button>`
       : (state.filterSettings?.active ? `Nothing passes these filters. <button type="button" class="btn btn-sm" data-act="clear">Clear all filters</button>` : "Nothing found for this search. Try broader words.");
   list.innerHTML = items.length ? items.map(j => jobCard(j, state.tab)).join("") : `<div class="empty">${empty}</div>`;
+  if (state.by === "companies" && r[state.tab].length) { for (const j of r[state.tab]) state.cards.set(String(j.id), j); companiesView(list, r); }
   const showRej = $("#show-rejected").checked && state.tab === "match" && r.rejected.length > start;
   $("#rejected-wrap").hidden = !showRej;
   if (showRej) { $("#rejected").innerHTML = r.rejected.slice(start, start + 50).map(j => jobCard(j, "rejected")).join("");
                  for (const j of r.rejected) state.cards.set(String(j.id), j); }
 }
 
+// the same results grouped by employer
+function companiesView(list, r) {
+  const other = state.tab === "match" ? "needs_verification" : "match";
+  const groups = new Map();
+  for (const j of r[state.tab]) { const k = coKey(j.company); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); }
+  const today = new Date().toISOString().slice(0, 10);
+  const nearest = jobs => jobs.map(j => j.deadline).filter(d => d && d >= today).sort()[0] || "9999";
+  const rows = [...groups.entries()].sort(([, a], [, b]) => {
+    const byName = a[0].company.localeCompare(b[0].company);
+    if (state.coSort === "name") return byName;
+    if (state.coSort === "deadline") return nearest(a).localeCompare(nearest(b)) || byName;
+    return b.length - a.length || byName;
+  });
+  const pages = Math.max(1, Math.ceil(rows.length / 50));
+  state.page = Math.min(state.page || 1, pages);
+  $("#search-pages").hidden = pages < 2; $("#page-previous").disabled = state.page === 1; $("#page-next").disabled = state.page === pages;
+  $("#page-position").textContent = "Page " + state.page + " of " + pages;
+  $("#tab-help").textContent = `${rows.length} employer${rows.length > 1 ? "s" : ""}, ${r[state.tab].length} postings.`;
+  const when = j => j.deadline ? `closes ${fmtShort(j.deadline)}` : j.opens_at ? `opens ${fmtShort(j.opens_at)}` : "no date stated";
+  list.innerHTML = rows.slice((state.page - 1) * 50, state.page * 50).map(([k, jobs]) => {
+    if (jobs.length === 1) return jobCard(jobs[0], state.tab);
+    const also = r[other].filter(j => coKey(j.company) === k).length;
+    const mine = state.apps.filter(a => coKey(a.company) === k).length;
+    const counts = state.tab === "match" ? `${jobs.length} matching postings${also ? ` · ${also} to verify` : ""}`
+      : `${jobs.length} to verify${also ? ` · ${also} matching` : ""}`;
+    const first = state.coSort === "deadline" ? [...jobs].sort((a, b) => nearest([a]).localeCompare(nearest([b]))) : jobs;
+    return `<details class="app-co co-group" data-co="${esc(k)}" ${state.openCos.has(k) ? "open" : ""}><summary>
+      <span class="co-head"><b>${esc(jobs[0].company)}</b><span class="muted">${counts}${mine ? ` · ${mine} application${mine > 1 ? "s" : ""}` : ""}</span></span>
+      <span class="co-preview">${first.slice(0, 2).map(j => `${esc(j.title)} (${esc(when(j))})`).join("<br>")}</span>
+      <span class="co-open">Show or hide ${jobs.length} postings</span></summary>${jobs.map(j => jobCard(j, state.tab)).join("")}</details>`;
+  }).join("");
+}
+
 // active filters as removable chips (the same count as the Filters button), with Clear all filters
 function filterChips() {
   const s = state.filterSettings; if (!s) return;
   const f = state.filters, d = s.defaults, form = $("#filters"), chips = [];
-  const text = el => (el.closest("label")?.querySelector("span:last-child")?.textContent || el.closest("label")?.textContent || "").trim();
+  const text = el => (el.dataset.label || el.closest("label")?.querySelector("span:last-child")?.textContent || el.closest("label")?.textContent || "").trim();
   const list = v => Array.isArray(v) ? v : v && v !== "any" ? [v] : [];
   for (const k of Object.keys(d)) {
     if (["sort", "strict", "hide_removed"].includes(k) || JSON.stringify(f[k]) === JSON.stringify(d[k])) continue;
+    if (k === "countries" || k === "places") {
+      for (const v of f[k]) chips.push({ label: k === "countries" ? countryName(v) : v.split("|")[0], k, v: f[k].filter(x => x !== v) });
+      continue;
+    }
     const els = [...form.querySelectorAll(`[data-f="${k}"]`)];
     if (!els.length) continue;
     const el = els[0];
@@ -329,6 +398,7 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
     $("#browse-note").textContent = referenceOnly ? "Reference list. Check availability at the source." : "Showing available listings with your filters.";
     $("#browse-note").hidden = !res.browse;
     state.results = res; state.newIds = new Set(); state.warnings = res.warnings || [];
+    if (!state.draft) renderLocations();
     if (state.tab === "saved") state.tab = "match";
     $("#list").removeAttribute("aria-busy");
     renderKeywords(); render();
@@ -569,7 +639,7 @@ $("#list").addEventListener("click", async e => {
   if (row && e.target.classList.contains("a-del")) {
     const aid = +row.dataset.aid, a = state.apps.find(x => x.id === aid);
     if (!confirm(`Remove “${a.role}” at ${a.company} from the tracker?`)) return;
-    if (state.status?.hosted) { state.apps = state.apps.filter(x => x !== a); saveHostedApps(); render(true); return; }
+    if (state.status?.hosted) return dropApp(a);
     const r = await api(`/api/applications/${aid}`, { method: "DELETE" });
     state.lastExport = r.export; await loadApps(); return;
   }
@@ -594,7 +664,7 @@ $("#list").addEventListener("submit", async e => {
   if (f.get("url").trim()) body.url = f.get("url").trim();
   if (state.status?.hosted) {
     const today = new Date().toISOString().slice(0, 10);
-    state.apps.push({ id: Date.now(), ...body, status: "Applied", applied_on: today, next_step: "", next_date: "", history: [{ status: "Applied", at: today }] });
+    state.apps.push({ id: Date.now(), ...body, status: "Applied", applied_on: today, next_step: "", next_date: "", history: [{ status: "Applied", at: today }], updated: Date.now() });
     saveHostedApps(); render(true); return;
   }
   try { const r = await api("/api/applications", { method: "POST", body }); state.lastExport = r.export; await loadApps(); }
@@ -653,12 +723,41 @@ window.addEventListener("focus", () => setTimeout(askOnReturn, 300));
 // ---------- filters panel (saved on the server, so search, Inbox, saved searches and agents all use them)
 // summer start years: this year and the next three, worked out from today's date
 { const y = new Date().getFullYear(); $("#f-summer").append(...[0, 1, 2, 3].map(n => new Option("Summer " + (y + n), y + n))); }
-function showFilters(r) {
-  state.filterSettings = r;
-  state.filters = r.filters;
-  const form = $("#filters");
-  form.querySelectorAll("[data-f]").forEach(el => {
-    const v = r.filters[el.dataset.f];
+const countryName = code => state.countryNames.get(code) || code;
+// countries and, within them, cities; each count is how many postings picking that option would show
+function renderLocations() {
+  const values = state.draft || state.filters; if (!values) return;
+  const facets = (state.draft && state.draftFacets) || state.results.facets;
+  const source = facets || state.catalog || { countries: [], places: [] };
+  for (const c of [...(state.catalog?.countries || []), ...(source.countries || [])]) state.countryNames.set(c.code, c.name);
+  const chosenC = values.countries || [], chosenP = values.places || [];
+  const rows = (kind, options, chosen, label) => {
+    const have = new Set(options.map(o => o.value));
+    const all = [...chosen.filter(v => !have.has(v)).map(v => ({ value: v, label: label(v), n: 0 })), ...options];
+    const q = ($(`[data-find=${kind}]`).value || "").trim().toLowerCase();
+    const shown = all.filter(o => chosen.includes(o.value) || !q || o.label.toLowerCase().includes(q))
+      .sort((a, b) => chosen.includes(b.value) - chosen.includes(a.value)).slice(0, 60);
+    return shown.map(o => `<label><input type="checkbox" data-f="${kind}" value="${esc(o.value)}" data-label="${esc(o.label)}" ${chosen.includes(o.value) ? "checked" : ""}> ${esc(o.label)}<i class="n">${o.n}</i></label>`).join("")
+      || `<p class="fine">Nothing to list yet.</p>`;
+  };
+  $("#f-countries").innerHTML = rows("countries", (source.countries || []).map(c => ({ value: c.code, label: c.name, n: c.n })), chosenC, countryName);
+  const cities = (source.places || []).filter(p => !chosenC.length || chosenC.includes(p.country));
+  $("#f-places").innerHTML = rows("places", cities.map(p => ({ value: p.key, label: `${p.city}, ${countryName(p.country)}`, n: p.n })), chosenP,
+    v => `${v.split("|")[0]}, ${countryName(v.split("|")[1])}`);
+  for (const kind of ["work_mode", "role_type"]) for (const box of $("#filters").querySelectorAll(`[data-f=${kind}]`)) {
+    const span = box.nextElementSibling;
+    box.dataset.label ||= span.textContent.trim();
+    span.innerHTML = esc(box.dataset.label) + (facets ? `<i class="n">${facets[kind]?.[box.value] || 0}</i>` : "");
+  }
+  for (const b of document.querySelectorAll("[data-quick]")) b.setAttribute("aria-pressed", String(String(values[b.dataset.quick]) === b.dataset.value));
+}
+$("#filters").addEventListener("input", e => { if (e.target.dataset.find) renderLocations(); });
+
+function fillForm(values) {
+  renderLocations();
+  $("#filters").querySelectorAll("[data-f]").forEach(el => {
+    if (el.dataset.f === "countries" || el.dataset.f === "places") { el.checked = (values[el.dataset.f] || []).includes(el.value); return; }
+    const v = values[el.dataset.f];
     if (el.type === "radio") el.checked = el.value === v;
     else if (el.type === "checkbox" && ["source_types", "work_mode", "role_type"].includes(el.dataset.f))
       el.checked = (Array.isArray(v) ? v : [v]).includes(el.value);
@@ -666,6 +765,12 @@ function showFilters(r) {
     else if (el.type === "number") el.value = v ? v : "";
     else el.value = v;
   });
+}
+function showFilters(r) {
+  state.filterSettings = r;
+  state.filters = r.filters;
+  const form = $("#filters");
+  fillForm(r.filters);
   for (const id of ["#f-count", "#f-count-m"]) { $(id).textContent = r.active; $(id).classList.toggle("on", r.active > 0); }
   $("#f-batch").title = r.resume ? "" : "Add your résumé (top bar) so the app knows your graduation year";
   form.querySelectorAll("[data-f=my_batch],[data-f=min_fit]").forEach(el => el.disabled = !r.resume);
@@ -682,6 +787,12 @@ function showFilters(r) {
 function readFilter(el) {
   const k = el.dataset.f;
   if (k === "source_types") return [...$("#filters").querySelectorAll("[data-f=source_types]:checked")].map(x => x.value);
+  if (k === "countries" || k === "places") {          // keep choices a typed search has left out of the list
+    const current = (state.draft || state.filters)[k] || [];
+    const boxes = [...$("#filters").querySelectorAll(`[data-f=${k}]`)];
+    const listed = new Set(boxes.map(b => b.value));
+    return [...current.filter(v => !listed.has(v)), ...boxes.filter(b => b.checked).map(b => b.value)];
+  }
   if (k === "work_mode" || k === "role_type") {       // several = either; none = any
     const v = [...$("#filters").querySelectorAll(`[data-f=${k}]:checked`)].map(x => x.value);
     return v.length === 0 ? "any" : v.length === 1 ? v[0] : v.sort();
@@ -691,7 +802,14 @@ function readFilter(el) {
   return el.value.trim ? el.value.trim() : el.value;
 }
 let pendingFilters = {}, filterTimer = null;
+// unticking a country also drops the cities picked inside it
+function pruned(body, current) {
+  if (!body.countries) return body;
+  const gone = (current.countries || []).filter(c => !body.countries.includes(c));
+  return gone.length ? { ...body, places: (body.places || current.places || []).filter(p => !gone.includes(p.split("|")[1])) } : body;
+}
 async function saveFilters(body) {
+  body = pruned(body, state.filters);
   if (state.status.hosted) {
     const { preset, ...edits } = body;
     const { defaults, original } = state.filterSettings;
@@ -711,6 +829,8 @@ async function saveFilters(body) {
   try {
     const r = await api("/api/filters", { method: "PUT", body });
     showFilters(r);
+    if (state.view === "reference") return runSearch(undefined, false, true);
+    if (state.query && (body.countries || body.places || "opens_within_days" in body)) return runSearch(state.source === "edited" ? state.keywords : undefined);
     if (state.query && state.results.candidate_ids) {     // re-rank what we have: no new search, no rate limit
       const rr = await api("/api/rerank", { method: "POST", body: { ids: state.results.candidate_ids, keywords: state.keywords, browse: !!state.results.browse, from_query: state.results.from_query || {} } });
       state.results = { ...state.results, ...rr }; render(true);
@@ -720,20 +840,67 @@ async function saveFilters(body) {
 }
 $("#filters").addEventListener("change", e => {
   const el = e.target.closest("[data-f]"); if (!el) return;
+  if (state.draft) return editDraft({ [el.dataset.f]: readFilter(el) });
   pendingFilters[el.dataset.f] = readFilter(el);
   clearTimeout(filterTimer);                    // typing in a box or ticking several boxes: one save
   filterTimer = setTimeout(() => { const b = pendingFilters; pendingFilters = {}; saveFilters(b); }, 350);
 });
 $("#filters").addEventListener("submit", e => e.preventDefault());
-$("#f-clear").addEventListener("click", () => saveFilters({ preset: "none" }));
+$("#f-clear").addEventListener("click", () => state.draft ? replaceDraft(state.filterSettings.defaults) : saveFilters({ preset: "none" }));
 $("#sort").addEventListener("change", e => saveFilters({ sort: e.target.value }));
-$("#f-toggle").addEventListener("click", e => {      // narrow screens: the panel folds away above the results
-  const open = $(".sidebar").classList.toggle("f-open");
-  e.currentTarget.setAttribute("aria-expanded", open);
-  if (open) $(".sidebar").scrollIntoView({ block: "start" });
+$("#filters").addEventListener("click", e => {       // timing shortcuts: press again to switch off
+  const b = e.target.closest("[data-quick]"); if (!b) return;
+  const k = b.dataset.quick, d = state.filterSettings.defaults[k];
+  const value = typeof d === "number" ? +b.dataset.value : b.dataset.value;
+  const change = { [k]: (state.draft || state.filters)[k] === value ? d : value };
+  if (state.draft) editDraft(change); else saveFilters(change);
 });
-$("#f-done").addEventListener("click", () => {       // narrow screens: close the panel and go back to the results
-  $(".sidebar").classList.remove("f-open"); $("#f-toggle").setAttribute("aria-expanded", "false");
+
+// narrow screens: the panel is a sheet that edits a draft; nothing applies until "Show"
+const narrow = () => matchMedia("(max-width:860px)").matches;
+let previewTimer = null, previewRequest = 0;
+function openSheet() {
+  state.draft = structuredClone(state.filters); state.draftFacets = null; state.draftTotals = null;
+  $(".sidebar").classList.add("f-open"); document.body.classList.add("sheet-open");
+  $("#f-toggle").setAttribute("aria-expanded", "true");
+  fillForm(state.draft); preview();
+}
+function closeSheet() {
+  state.draft = null; state.draftFacets = null; clearTimeout(previewTimer); ++previewRequest;
+  $(".sidebar").classList.remove("f-open"); document.body.classList.remove("sheet-open");
+  $("#f-toggle").setAttribute("aria-expanded", "false");
+  fillForm(state.filters); $("#f-toggle").focus({ preventScroll: true });
+}
+function editDraft(change) { state.draft = { ...state.draft, ...pruned(change, state.draft) }; fillForm(state.draft); schedulePreview(); }
+function replaceDraft(values) { state.draft = { ...structuredClone(values), sort: state.draft.sort }; fillForm(state.draft); schedulePreview(); }
+function schedulePreview() { ++previewRequest; state.draftTotals = null; $("#f-done").textContent = "Counting…"; clearTimeout(previewTimer); previewTimer = setTimeout(preview, 500); }
+async function preview() {
+  const id = ++previewRequest, button = $("#f-done");
+  if (!state.draft) return;
+  const reference = state.view === "reference";
+  if (!reference && !state.query) { button.textContent = "Apply filters"; return; }
+  try {
+    const r = await api("/api/search", { method: "POST", body: { query: reference ? "Reference list" : state.query, reference_only: reference,
+      keywords: reference || state.source !== "edited" ? undefined : state.keywords, filters: state.draft, snapshot: true, preview: true } });
+    if (id !== previewRequest || !state.draft) return;
+    state.draftFacets = r.facets; state.draftTotals = r.totals; renderLocations();
+    const m = r.totals.match, v = r.totals.needs_verification;
+    button.textContent = m ? `Show ${m} match${m > 1 ? "es" : ""}${v ? ` · ${v} to verify` : ""}` : v ? `Review ${v} lead${v > 1 ? "s" : ""}` : "Nothing matches these";
+  } catch { if (id === previewRequest) button.textContent = "Apply filters"; }
+}
+$("#f-toggle").addEventListener("click", () => {
+  if (narrow()) return openSheet();
+  const open = $(".sidebar").classList.toggle("f-open"); $("#f-toggle").setAttribute("aria-expanded", open);
+});
+$("#f-cancel").addEventListener("click", closeSheet);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && state.draft) closeSheet(); });
+window.addEventListener("resize", () => { if (state.draft && !narrow()) closeSheet(); });
+$("#f-done").addEventListener("click", async () => {
+  if (!state.draft) return;
+  const draft = state.draft, totals = state.draftTotals;
+  closeSheet();
+  if (totals && !totals.match && totals.needs_verification) state.tab = "needs_verification";
+  if (JSON.stringify(draft) !== JSON.stringify(state.filters)) await saveFilters(draft); else render();
   $(".results").scrollIntoView({ block: "start" });
 });
 $("#active-chips").addEventListener("click", e => {
@@ -780,7 +947,15 @@ function applyUrl() {
   else { state.applyingUrl = false; state.query = ""; state.view = null; state.results = { match: [], needs_verification: [], rejected: [] }; render(); }
 }
 window.addEventListener("popstate", applyUrl);
-$("#f-original").addEventListener("click", () => saveFilters({ preset: "original" }));
+$("#f-original").addEventListener("click", () => state.draft ? replaceDraft(state.filterSettings.original) : saveFilters({ preset: "original" }));
+for (const radio of document.querySelectorAll("[name=viewby]")) radio.addEventListener("change", e => {
+  state.by = e.target.value; localStorage.setItem("ir.by", state.by); state.page = 1; render();
+});
+$("#co-sort").addEventListener("change", e => { state.coSort = e.target.value; localStorage.setItem("ir.cosort", state.coSort); state.page = 1; render(); });
+$("#list").addEventListener("toggle", e => {         // remember which employers are expanded
+  const k = e.target.dataset?.co; if (k === undefined) return;
+  if (e.target.open) state.openCos.add(k); else state.openCos.delete(k);
+}, true);
 
 $("#kw-box").addEventListener("click", async e => {       // drop the filters read from the search words
   if (e.target.id !== "kw-intent-drop" || !state.results.candidate_ids) return;
@@ -819,6 +994,9 @@ function message(id, text, failed = false) {
 }
 function signOut() {
   accessToken = "";
+  clearTimeout(syncTimer);
+  if (state.synced) { state.synced = false; setApps(browserApps()); }   // the account's list leaves with the account
+  state.syncError = false;
   ++resumeIntent;
   state.query = "";
   state.warnings = [];
@@ -894,6 +1072,7 @@ $("#account-form").addEventListener("submit", async e => {
       $("#login-sheet").close();
       syncAccountButtons();
       openProfile();
+      syncApps();
     }
   } catch (err) {
     message("#account-message", err.message, true);
@@ -1132,7 +1311,10 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
   if (s.reference_count) $("#reference-search").textContent = `Browse ${s.reference_count} reference leads`;
   showFilters(await api("/api/filters"));
   if (!s.hosted) await Promise.all([loadSaved(), loadInbox(), loadApps()]); else await loadApps();
+  document.querySelector(`[name=viewby][value="${state.by === "companies" ? "companies" : "postings"}"]`).checked = true;
+  $("#co-sort").value = state.coSort;
   route(); render();
   if (s.hosted && location.search) applyUrl();
+  api("/api/locations").then(c => { state.catalog = c; renderLocations(); filterChips(); }).catch(() => {});
   pollChanges();
 })();

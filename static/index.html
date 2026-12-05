@@ -92,12 +92,13 @@
                 <label><input type="checkbox" data-f="role_type" value="engineering"><span>Engineering</span></label>
                 <label><input type="checkbox" data-f="role_type" value="research"><span>Research</span></label>
               </div></div>
-            <div class="field"><span class="field-label">Where</span>
-              <div class="seg">
-                <label><input type="radio" name="country" data-f="country" value="any"><span>Anywhere</span></label>
-                <label><input type="radio" name="country" data-f="country" value="india"><span>India</span></label>
-                <label><input type="radio" name="country" data-f="country" value="outside_india"><span>Abroad</span></label>
-              </div></div>
+            <div class="field"><span class="field-label">Countries <span class="muted">none = anywhere</span></span>
+              <input type="search" class="f-find" data-find="countries" placeholder="Find a country" aria-label="Find a country">
+              <div class="f-checks f-scroll" id="f-countries"></div></div>
+            <div class="field"><span class="field-label">Places <span class="muted">cities in your countries</span></span>
+              <input type="search" class="f-find" data-find="places" placeholder="Find a city" aria-label="Find a city">
+              <div class="f-checks f-scroll" id="f-places"></div>
+              <p class="fine">A city narrows only its own country. Remote roles open to a chosen country are included.</p></div>
           </details>
 
           <details class="f-group" open><summary>Pay</summary>
@@ -128,10 +129,21 @@
               <select data-f="duration_months" data-num><option value="0">Any</option><option value="2">2 months</option>
               <option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
           </details>
+          <details class="f-group" open><summary>Timing</summary>
+            <div class="f-quick" role="group" aria-label="Timing shortcuts">
+              <button type="button" class="chip" data-quick="opening" data-value="opened" aria-pressed="false">Open now</button>
+              <button type="button" class="chip" data-quick="opens_within_days" data-value="30" aria-pressed="false">Opens in 30 days</button>
+              <button type="button" class="chip" data-quick="deadline_within_days" data-value="7" aria-pressed="false">Deadline in 7 days</button>
+            </div>
+          </details>
+
           <details class="f-group"><summary>Dates</summary>
             <label class="field"><span class="field-label">Application opening</span>
               <select data-f="opening"><option value="any">Any</option><option value="opened">Opening date passed</option>
               <option value="upcoming">Opens later</option></select></label>
+            <label class="field"><span class="field-label">Opens within</span>
+              <select data-f="opens_within_days" data-num><option value="0">Any time</option><option value="14">14 days</option>
+                <option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></label>
             <label class="field"><span class="field-label">Closes within</span>
               <select data-f="deadline_within_days" data-num><option value="0">Any time</option><option value="7">7 days</option>
                 <option value="14">14 days</option><option value="30">30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></label>
@@ -167,7 +179,10 @@
 
           <label class="switch f-strict" title="When a filter can't be checked from the posting (e.g. pay not stated), hide the listing instead of showing it under To verify"><input type="checkbox" data-f="strict"><span class="track"></span><span>Hide what a filter can't confirm</span></label>
           <label class="switch"><input type="checkbox" id="show-rejected"><span class="track"></span><span>Show filtered out</span></label>
-          <button type="button" class="btn btn-sm btn-primary f-done" id="f-done">Show results</button>
+          <div class="f-sheet-foot">
+            <button type="button" class="btn btn-sm" id="f-cancel">Cancel</button>
+            <button type="button" class="btn btn-sm btn-primary" id="f-done">Show results</button>
+          </div>
         </form>
       </aside>
 
@@ -181,6 +196,17 @@
               <option value="newest">Newest first</option><option value="duration">Shortest duration</option>
               <option value="fit">Résumé fit (add a résumé)</option>
             </select></label>
+        </div>
+        <div class="view-by">
+          <span class="fine">View by</span>
+          <div class="seg" role="group" aria-label="View by">
+            <label><input type="radio" name="viewby" value="postings" checked><span>Postings</span></label>
+            <label><input type="radio" name="viewby" value="companies"><span>Companies</span></label>
+          </div>
+          <select id="co-sort" aria-label="Sort companies" hidden>
+            <option value="count">Most matching postings</option><option value="deadline">Nearest posting deadline</option>
+            <option value="name">Company A–Z</option>
+          </select>
         </div>
         <div id="active-chips" class="chips active-chips" hidden></div>
         <nav class="tabs" role="tablist">
