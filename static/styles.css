@@ -683,3 +683,6 @@ a.src{font-size:11.5px;color:var(--char-3)}
   .hero{padding-top:22px}
 }
 @media(min-width:861px){.topbar-inner{max-width:none;padding:0 24px 0 20px}}
+/* the top bar stays put: no rubber-band pull on the page, and it always sits above the filter rail */
+html,body{overscroll-behavior-y:none}
+.topbar{z-index:20}
