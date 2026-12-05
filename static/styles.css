@@ -611,8 +611,11 @@ a.src{font-size:11.5px;color:var(--char-3)}
 .search-pop .switcher{background:var(--white)}
 /* wide screens: the headline sits in the top bar beside the logo, so the search box moves up */
 .top-title{display:none}
-@media(min-width:1100px){
-  .top-title{display:block;margin:0 auto 0 36px;padding-left:36px;border-left:1px solid var(--hair);font:700 24px/1 var(--fun);letter-spacing:-.3px;white-space:nowrap}
+@media(min-width:960px){
+  .topbar-inner{gap:12px}
+  .top-actions .btn,.top-actions .switch{white-space:nowrap}
+  .top-title{display:block;margin:0 auto 0 clamp(4px,1.6vw,24px);padding-left:clamp(12px,1.8vw,30px);border-left:1px solid var(--hair);
+    font:700 clamp(17px,1.75vw,24px)/1 var(--fun);letter-spacing:-.3px;white-space:nowrap;flex:none}
   .top-title mark{color:inherit;background:linear-gradient(transparent 60%,var(--lav-200) 60%);padding:0 2px}
   .hero-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .hero{padding-top:24px}
