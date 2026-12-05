@@ -75,6 +75,7 @@ HOSTED_PREFIXES = ("/api/job/",)
 
 
 ACCOUNT_ROUTES = {("POST", "/api/account/login"), ("POST", "/api/account/signup"), ("GET", "/api/resume"),
+                  ("PUT", "/api/account/applications"),
                   ("POST", "/api/resume"), ("DELETE", "/api/resume")}
 
 
@@ -151,6 +152,25 @@ class SearchIn(BaseModel):
     reference_only: bool = False
     page: int = Field(1, ge=1)
     snapshot: bool = False
+    preview: bool = False          # only counting what a draft of filters would show
+
+
+class ApplicationItem(BaseModel):
+    id: int
+    company: str = Field(min_length=1, max_length=120)
+    role: str = Field(min_length=1, max_length=200)
+    url: str | None = Field(None, max_length=2000)
+    status: Literal["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"] = "Applied"
+    applied_on: str | None = Field(None, max_length=10)
+    next_step: str | None = Field(None, max_length=200)
+    next_date: str | None = Field(None, max_length=10)
+    history: list[dict[str, Annotated[str, Field(max_length=20)]]] = Field(default_factory=list, max_length=50)
+    updated: int = 0
+    deleted: bool = False
+
+
+class ApplicationSync(BaseModel):
+    items: list[ApplicationItem] = Field(default_factory=list, max_length=500)
 
 
 class SavedIn(BaseModel):
@@ -438,6 +458,17 @@ def account_signup(body: LoginIn, request: Request):
     return accounts.signup(email, body.password)
 
 
+@app.put("/api/account/applications")
+def sync_applications(body: ApplicationSync, request: Request):
+    """Merge this device's tracker with the signed-in user's and return the result."""
+    if limit := observe.limited("sync", request):
+        return limit
+    if not config.ACCOUNTS:
+        raise HTTPException(404, "Accounts are not set up.")
+    account = accounts.AccountApplications(request.headers.get("authorization"))
+    return {"items": account.sync([i.model_dump() for i in body.items])}
+
+
 @app.get("/api/resume")
 def get_resume(request: Request):
     if config.ACCOUNTS:
@@ -675,14 +706,15 @@ def _record(source, result, ms):
 def do_search(body: SearchIn, request: Request):
     """Search the job index: Gemma reads the query (and an embedding is made) in parallel, then BM25 + semantic
     retrieval fused by RRF, then your filters. No job source is contacted during a search."""
-    if limit := observe.limited("search", request):
+    if limit := observe.limited("preview" if body.preview else "search", request):
         return limit
     profile = _profile(request)
     if body.reference_only:                       # the labelled reference list, only when asked for
         return _reference_list(body)
     if body.snapshot:                             # the web UI's response shape
         res = legacy.search(store, body, _rule_profile(profile))
-        _record(res["expansion_source"], res, res["timings_ms"]["total"])
+        if not body.preview:
+            _record(res["expansion_source"], res, res["timings_ms"]["total"])
         return res
     if not body.query.strip() and not body.keywords:
         return jobindex.browse(body.filters, profile=_rule_profile(profile), page=body.page)
