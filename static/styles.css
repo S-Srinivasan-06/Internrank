@@ -9,7 +9,7 @@
 @font-face{font-family:"Comic Neue";src:url("/static/fonts/comic-neue-latin-700-normal.woff2") format("woff2");font-weight:700;font-display:swap}
 
 :root{
-  --amber-tint:#fef3c7; --amber:#b45309;
+  --sky-tint:#e2f3fc; --sky:#4ba9da; --sky-ink:#0b6fa4;
   --white:#fff; --paper:#faf9fe;
   --lav-50:#f5f2ff; --lav-100:#ece6fd; --lav-200:#d9cffb; --lav-300:#c9bcf7; --lav-500:#8b78dc;
   --char:#22212a; --char-2:#4a4855; --char-3:#6b6878; --hair:#e4e0ee;
@@ -502,34 +502,33 @@ a.src{font-size:11.5px;color:var(--char-3)}
   .switcher label{flex:1 0 auto}
   .switcher span{font-size:13px;padding:6px 8px}
 }
-/* inside the filter panel the accent turns amber; the rest of the page stays lavender */
-#filters{--lav-50:var(--amber-tint);--lav-100:var(--amber-tint);--lav-200:var(--amber-tint);--lav-300:var(--amber);--lav-500:var(--amber);
-  border-color:var(--amber);box-shadow:inset 0 4px 0 var(--amber)}
-#filters h2,#filters summary,#filters .link-btn,#filters .f-hide{color:var(--amber)}
-#filters .seg{border-color:var(--amber);background:var(--amber-tint)}
-#filters .seg input:checked + span{background:var(--amber);color:var(--white)}
-#filters .count,#filters .count.on{background:var(--amber);color:var(--white)}
-#filters input[type=checkbox]{accent-color:var(--amber)}
-#filters .switch .track{border-color:var(--amber)}
-#filters .switch .track::after{background:var(--amber)}
-#filters .switch input:checked + .track{background:var(--amber)}
+/* inside the filter panel the accent is sky blue with charcoal; the rest of the page stays lavender */
+#filters{--lav-50:var(--sky-tint);--lav-100:var(--sky-tint);--lav-200:var(--sky-tint);--lav-300:var(--sky);--lav-500:var(--sky);border-color:var(--sky)}
+#filters h2,#filters summary,#filters .link-btn,#filters .f-hide{color:var(--char)}
+#filters .seg{border-color:var(--sky);background:var(--sky-tint)}
+#filters .seg input:checked + span{background:var(--char);color:var(--white)}
+#filters .count,#filters .count.on{background:var(--char);color:var(--white)}
+#filters input[type=checkbox]{accent-color:var(--char)}
+#filters .switch .track{border-color:var(--sky);background:var(--sky-tint)}
+#filters .switch .track::after{background:var(--char)}
+#filters .switch input:checked + .track{background:var(--char);border-color:var(--char)}
 #filters .switch input:checked + .track::after{background:var(--white)}
-#filters .f-find,#filters input[type=number],#filters .f-text input,#filters select{border-color:var(--amber)}
-#filters .f-quick .chip{background:var(--amber-tint);border-color:var(--amber)}
-#filters .f-quick .chip[aria-pressed=true]{background:var(--amber);color:var(--white)}
-#filters .btn-primary{background:var(--amber);border-color:var(--amber)}
-.f-toggle,#f-count-m.on{border-color:var(--amber)}
-#f-count-m.on{background:var(--amber)}
+#filters .f-find,#filters input[type=number],#filters .f-text input,#filters select{border-color:var(--sky)}
+#filters .f-quick .chip{background:var(--sky-tint);border-color:var(--sky)}
+#filters .f-quick .chip[aria-pressed=true]{background:var(--char);border-color:var(--char);color:var(--white)}
+#filters .btn-primary{background:var(--char);border-color:var(--char)}
+.f-toggle{border-color:var(--sky)}
+#f-count-m.on{background:var(--char)}
 /* a card's facts: one line, parted by bars, and only what the posting states */
 .about{margin:8px 0 0;font-size:13.5px;color:var(--char-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .facts{display:flex;flex-wrap:wrap;row-gap:2px;margin-top:8px;font-size:13px;color:var(--char-2);overflow:hidden}
 .facts > span{position:relative;padding:0 9px;margin-left:-1px;border-left:1px solid var(--char-3);line-height:1.35;overflow-wrap:anywhere}
 .facts{margin-left:-9px}
 .facts b{font-weight:500;color:var(--char)}
-.facts .pay b{color:var(--amber);font-weight:700}
+.facts .pay b{color:var(--char);font-weight:700}
 .facts.dates{margin-top:6px;font-size:12.5px;color:var(--char-3)}
-.facts .soon{color:var(--amber)}
-.facts .soon b{color:var(--amber);font-weight:700}
+.facts .soon{color:var(--sky-ink)}
+.facts .soon b{color:var(--sky-ink);font-weight:700}
 .co-about{font-size:13px;color:var(--char-2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .co-tech{font-size:12.5px;color:var(--char-3)}
 .co-tech b{font-weight:500;color:var(--char)}
@@ -654,3 +653,12 @@ a.src{font-size:11.5px;color:var(--char-3)}
   body.ai-open.ai-tight .layout{grid-template-columns:216px minmax(0,1fr);gap:18px}
   body.ai-open.ai-tight .layout.filters-hidden{grid-template-columns:0px minmax(0,1fr);column-gap:0}
 }
+/* sort sits on the same row as View by and Openings, the same height and type */
+@media(min-width:861px){
+  .results-bar{float:right;margin:0 0 10px 12px}
+  .view-by{min-height:44px}
+}
+.sort-btn{height:44px;padding:0 16px;font:14px var(--sans);gap:8px}
+.sort-btn .sort-k{color:var(--char);font-weight:700}
+.sort-btn b{font-weight:400}
+.switcher{min-height:44px}
