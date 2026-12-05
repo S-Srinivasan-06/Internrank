@@ -26,7 +26,6 @@
     </a>
     <p class="top-title" aria-hidden="true">Find your next <mark>role.</mark></p>
     <div class="top-actions">
-      <button id="open-ai" class="btn btn-sm ai-launch" type="button" aria-controls="ai-panel" aria-expanded="false"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M10 1.5l1.6 4.9 4.9 1.6-4.9 1.6L10 14.5l-1.6-4.9L3.5 8l4.9-1.6zM15.5 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg> AI assistant</button>
       <button id="open-login" class="btn btn-sm" type="button" hidden>Sign in</button>
       <button id="open-resume" class="btn btn-sm btn-primary" type="button" hidden>Upload r&eacute;sum&eacute;</button>
       <button id="open-profile" class="btn btn-sm" type="button" hidden>Profile</button>
@@ -41,6 +40,7 @@
   <section id="view-search">
     <div class="hero">
       <h1 class="hero-title">Find your next <mark>role.</mark></h1>
+      <div class="search-row">
       <form id="search-form" class="searchbar" autocomplete="off">
         <svg class="search-ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M13 13l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <input id="q" type="text" placeholder="AI agent intern, or “remote computer vision research”" aria-label="Search">
@@ -63,6 +63,8 @@
           </div>
         </div>
       </form>
+      <button id="open-ai" class="ask-ai" type="button" aria-controls="ai-panel" aria-expanded="false"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M10 1.5l1.6 4.9 4.9 1.6-4.9 1.6L10 14.5l-1.6-4.9L3.5 8l4.9-1.6zM15.5 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg> Ask AI</button>
+      </div>
       <p id="browse-note" class="fine" hidden>Showing available internships with your filters.</p>
       <p id="demo-banner" class="demo-note" hidden>Showing labelled demo listings. Switch Demo off to search live sources.</p>
       <div id="kw-box" class="kw" hidden>

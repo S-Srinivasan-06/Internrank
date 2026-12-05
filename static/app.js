@@ -977,6 +977,7 @@ async function preview() {
 let panelHidden = localStorage.getItem("ir.fhidden") === "1";
 function syncPanel() {
   $(".layout").classList.toggle("filters-hidden", panelHidden);
+  document.body.classList.toggle("filters-off", panelHidden);
   $(".sidebar").inert = panelHidden && !narrow();
   $("#f-toggle").setAttribute("aria-expanded", String(narrow() ? !!state.draft : !panelHidden));
 }
@@ -1505,6 +1506,8 @@ async function drawAiResume() {
       : `<span>Add your résumé and I'll match roles to your skills.</span><button type="button" class="btn btn-sm" id="ai-resume-up">Upload résumé</button>`;
   } catch { box.innerHTML = ""; }
 }
+// the filter rail starts under the top bar, whatever height the bar has at this width
+new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", $(".topbar").offsetHeight + "px")).observe($(".topbar"));
 const AI_MIN = 320, aiMax = () => Math.max(AI_MIN, Math.round(innerWidth * 0.7));
 function setAiWidth(px, save = false) {
   const w = Math.min(aiMax(), Math.max(AI_MIN, Math.round(px)));
