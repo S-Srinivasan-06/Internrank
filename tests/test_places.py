@@ -61,11 +61,19 @@ def test_two_levels_a_city_narrows_only_its_own_country():
 
 def test_remote_roles_count_for_a_country_they_allow():
     from app import filters
-    pick = {"countries": ["IN"], "places": ["Bengaluru|IN"]}
+    pick = {"countries": ["IN"]}
     assert filters.classify(posting("remote", [], allowed=["*"]), pick) == ([], [])
     assert filters.classify(posting("remote", ["IN"], allowed=["IN"]), pick) == ([], [])
     assert filters.classify(posting("remote", ["US"], allowed=["US"]), pick)[0]
     assert filters.classify(posting("remote", []), pick)[1]
+    # a city means postings in that city: remote roles don't come in through it
+    city = {"countries": ["IN"], "places": ["Bengaluru|IN"]}
+    assert filters.classify(posting("remote", ["IN"], allowed=["IN"]), city)[0]
+    assert filters.classify(posting("onsite", ["IN"], [("Bengaluru", "IN")]), city) == ([], [])
+    assert filters.classify(posting("onsite", ["IN"], [("Pune", "IN")]), city)[0]
+    # with another country picked whole, its remote roles still count
+    both = {"countries": ["IN", "US"], "places": ["Bengaluru|IN"]}
+    assert filters.classify(posting("remote", ["US"], allowed=["US"]), both) == ([], [])
     assert filters.classify(posting("onsite", ["US", "IN"], [("Bengaluru", "IN")]), {"countries": ["IN"]}) == ([], [])
 
 

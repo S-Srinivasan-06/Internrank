@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import resume_ai, skills_edit, accounts, analytics, assistant, describe, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
+from . import resume_ai, skills_edit, accounts, analytics, assistant, describe, fields as fieldmap, jobindex, legacy, company, config, engine, llm, expand, filters, ingest, metrics, net, observe, resume, rules, scheduler, semantic, tracker
 from .assets import IMMUTABLE, STATIC, assets
 from .jobs import jobs
 from .providers import get_provider as _get_provider, live_config
@@ -247,6 +247,7 @@ class FiltersIn(BaseModel):
     opens_within_days: int | None = Field(None, ge=0, le=730)
     work_mode: Literal["any", "remote", "onsite", "hybrid", "in_person"] | list[Literal["remote", "onsite", "hybrid", "in_person"]] | None = None
     role_type: Literal["any", "engineering", "research"] | list[Literal["engineering", "research"]] | None = None
+    fields: list[Literal[fieldmap.IDS]] | None = Field(None, max_length=25)
     country: Literal["any", "india", "outside_india"] | None = None
     source_types: list[Literal["direct", "ats", "university", "aggregator"]] | None = None
     deadline_within_days: int | None = Field(None, ge=0, le=730)
@@ -273,7 +274,7 @@ def card(it: dict) -> dict:
         "pay_text": jobindex.pay_text(f["pay"]), "pay_status": f["pay"]["status"], "role_type": f["role_type"], "work_mode": f["location"]["mode"],
         "fit": it.get("fit"), "gone_at": it.get("gone_at"),
         "published_at": f.get("published_at"), "opens_at": f.get("opens_at"),
-        "countries": filters.countries_of(f), "places": f["location"].get("places") or [],
+        "countries": filters.countries_of(f), "places": f["location"].get("places") or [], "fields": fieldmap.of_item(it),
         "reference_lead": f.get("reference_lead", False), "duration_months": (f.get("duration") or {}).get("months"),
         **describe.describe(it.get("title") or "", it.get("text") or it.get("snippet") or "", it.get("company") or ""),
         "reasons": [c for c in it["eval"]["checks"] if c["result"] != "pass" and c.get("active", True)]}
@@ -284,7 +285,7 @@ def locations():
     """Every country and city in the job list with its posting count, so the filter can offer them before a search."""
     jobindex.INDEX.ensure()
     out = filters.facets([(c, False) for c in jobindex.INDEX.cards], {}, engine.today_ist())
-    return JSONResponse({"countries": out["countries"], "places": out["places"]},
+    return JSONResponse({"countries": out["countries"], "places": out["places"], "fields": out["fields"]},
                         headers={"Cache-Control": "public, max-age=300"})
 
 

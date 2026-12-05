@@ -14,7 +14,7 @@ ingest all use the same ones.
 from __future__ import annotations
 
 import re
-from . import places
+from . import fields as fieldmap, places
 from datetime import date, timedelta
 
 from .facts import next_summer
@@ -30,6 +30,7 @@ DEFAULTS: dict = {
     "places": [],                  # "City|CC"; a city refines only its own country
     "opens_within_days": 0,        # applications open in the next N days
     "role_type": "any",            # any | engineering | research
+    "fields": [],                  # field ids (app/fields.py); any of them
     "country": "any",              # any | india | outside_india
     "source_types": [],            # subset of direct, ats, university, aggregator; empty = all
     "deadline_within_days": 0,     # 0 = any
@@ -138,12 +139,16 @@ def _location(f: dict, countries: list[str], chosen_places: list[str]) -> tuple[
     wanted_names = ", ".join(sorted(places.name_of(c) for c in wanted))
     here = countries_of(f)
     if loc["mode"] == "remote":
+        whole = set(countries) - set(narrowed)          # countries picked without narrowing them to cities
+        if not whole:
+            return "fail", "Remote role; you picked cities. Pick the country itself to include remote roles."
         allowed = set(loc.get("remote_allowed") or [])
-        if "*" in allowed or (allowed | set(here)) & wanted or ("EU" in allowed and wanted & EU):
+        if "*" in allowed or (allowed | set(here)) & whole or ("EU" in allowed and whole & EU):
             return None
+        names = ", ".join(sorted(places.name_of(c) for c in whole))
         if not allowed and not here:
-            return "unknown", f"Which countries this remote role allows is not stated (you chose {wanted_names})"
-        return "fail", f"Remote, but not open to {wanted_names}."
+            return "unknown", f"Which countries this remote role allows is not stated (you chose {names})"
+        return "fail", f"Remote, but not open to {names}."
     if not here:
         return "unknown", f"Country not stated (you chose {wanted_names})"
     cities = loc.get("places") or []
@@ -160,8 +165,8 @@ def _location(f: dict, countries: list[str], chosen_places: list[str]) -> tuple[
 def facets(entries, prefs: dict, today: date | None = None) -> dict:
     """For each option, how many postings pass everything except that option's own group: what picking it would
     show. `entries` are (item, rejected_by_a_rule)."""
-    groups = {"work_mode": {"Work mode"}, "role_type": {"Role"}, "location": {"Location"}}
-    modes, roles, nations, cities, worldwide = {}, {}, {}, {}, 0
+    groups = {"work_mode": {"Work mode"}, "role_type": {"Role"}, "location": {"Location"}, "fields": {"Field"}}
+    modes, roles, nations, cities, worldwide, kinds = {}, {}, {}, {}, 0, {}
     for item, rule_rejected in entries:
         if rule_rejected:
             continue
@@ -172,6 +177,9 @@ def facets(entries, prefs: dict, today: date | None = None) -> dict:
             modes[mode] = modes.get(mode, 0) + 1
         if failed <= groups["role_type"]:
             roles[f["role_type"]] = roles.get(f["role_type"], 0) + 1
+        if failed <= groups["fields"]:
+            for k in fieldmap.of_item(item):
+                kinds[k] = kinds.get(k, 0) + 1
         if failed <= groups["location"]:
             allowed = set(f["location"].get("remote_allowed") or []) if mode == "remote" else set()
             if "*" in allowed:
@@ -182,6 +190,9 @@ def facets(entries, prefs: dict, today: date | None = None) -> dict:
                 key = f"{p['city']}|{p['country']}"
                 cities[key] = cities.get(key, 0) + 1
     return {"work_mode": modes, "role_type": roles,
+            "fields": sorted(({"id": k, "name": fieldmap.LABEL[k], "n": kinds.get(k, 0)} for k in fieldmap.IDS
+                              if kinds.get(k) or k in (prefs.get("fields") or [])),
+                             key=lambda x: (x["id"] == "other", -x["n"])),      # most postings first, Other last
             "countries": [{"code": c, "name": places.name_of(c), "n": n + worldwide}
                           for c, n in sorted(nations.items(), key=lambda x: (-x[1], x[0]))],
             "places": [{"key": k, "city": k.split("|")[0], "country": k.split("|")[1], "n": n}
@@ -213,6 +224,10 @@ def classify(item: dict, prefs: dict, *, applied: set[int] = frozenset(), fit: i
     roles = chosen(p["role_type"])
     if roles and f["role_type"] not in roles:
         fail("Role", f"{f['role_type'].title()} role, not {' or '.join(sorted(roles))}.")
+    wanted_fields = [k for k in p["fields"] if k in fieldmap.LABEL]
+    if wanted_fields and not set(fieldmap.of_item(item)) & set(wanted_fields):
+        fail("Field", f"{fieldmap.LABEL[fieldmap.of_item(item)[0]]}, not "
+                      f"{' or '.join(fieldmap.LABEL[k].lower() for k in wanted_fields)}.")
     country = f["location"].get("country")
     remote_ok = f["location"].get("remote_allowed") or []
     countries = countries_of(f)

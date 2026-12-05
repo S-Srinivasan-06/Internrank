@@ -33,7 +33,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from . import config, describe, engine, expand, facts, filters, llm, rules
+from . import config, describe, engine, expand, facts, fields, filters, llm, rules
 from .canon import SOURCE_RANK, canonical_url, host_of, source_type
 from .expand import fts_query
 from .sources import INTERN_RE
@@ -788,6 +788,7 @@ def public_card(c: dict, ev: dict | None = None, why: dict | None = None) -> dic
     out["opens_at"] = (c.get("facts") or {}).get("opens_at")
     loc = (c.get("facts") or {}).get("location") or {}
     out["countries"], out["places"] = loc.get("countries") or [], loc.get("places") or []
+    out["fields"] = fields.of_item(c)
     if ev:
         out["status"] = ev["status"]
         out["reasons"] = [{"rule": x["rule"], "result": x["result"], "detail": x["detail"]}

@@ -8,7 +8,7 @@ const state = { query: "", keywords: [], source: "", results: { match: [], needs
                 tab: "match", saved: [], status: null, newIds: new Set(),
                 inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null, cards: new Map(), tombs: [], synced: false,
                 by: localStorage.getItem("ir.by") || "postings", coSort: localStorage.getItem("ir.cosort") || "count",
-                openCos: new Set(), coArea: new Map(), chipsOpen: localStorage.getItem("ir.chips") === "open", countryNames: new Map(), catalog: null, draft: null };
+                openCos: new Set(), coArea: new Map(), fieldNames: new Map(), chipsOpen: localStorage.getItem("ir.chips") === "open", countryNames: new Map(), catalog: null, draft: null };
 const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
 // Small line icons (one colour, currentColor), instead of text glyphs.
@@ -324,6 +324,7 @@ const ROLE_AREAS = [
   ["Research", /research|scientist/i],
 ];
 const areasOf = j => {
+  if ((j.fields || []).length) return j.fields.map(fieldName);
   const found = ROLE_AREAS.filter(([, re]) => re.test(j.title || "")).map(([name]) => name);
   if (!found.length && j.role_type === "research") found.push("Research");   // "MS/PhD" in a title is a degree, not an area
   return found.length ? found.slice(0, 3) : ["Other roles"];
@@ -398,8 +399,8 @@ function filterChips() {
   const list = v => Array.isArray(v) ? v : v && v !== "any" ? [v] : [];
   for (const k of Object.keys(d)) {
     if (["sort", "strict", "hide_removed"].includes(k) || JSON.stringify(f[k]) === JSON.stringify(d[k])) continue;
-    if (k === "countries" || k === "places") {
-      for (const v of f[k]) chips.push({ label: k === "countries" ? countryName(v) : v.split("|")[0], k, v: f[k].filter(x => x !== v) });
+    if (k === "countries" || k === "places" || k === "fields") {
+      for (const v of f[k]) chips.push({ label: k === "countries" ? countryName(v) : k === "fields" ? fieldName(v) : v.split("|")[0], k, v: f[k].filter(x => x !== v) });
       continue;
     }
     const els = [...form.querySelectorAll(`[data-f="${k}"]`)];
@@ -806,6 +807,7 @@ window.addEventListener("focus", () => setTimeout(askOnReturn, 300));
 // summer start years: this year and the next three, worked out from today's date
 { const y = new Date().getFullYear(); $("#f-summer").append(...[0, 1, 2, 3].map(n => new Option("Summer " + (y + n), y + n))); }
 const countryName = code => state.countryNames.get(code) || code;
+const fieldName = id => state.fieldNames.get(id) || id;
 // countries and, within them, cities; each count is how many postings picking that option would show
 function renderLocations() {
   const values = state.draft || state.filters; if (!values) return;
@@ -822,6 +824,8 @@ function renderLocations() {
     return shown.map(o => `<label><input type="checkbox" data-f="${kind}" value="${esc(o.value)}" data-label="${esc(o.label)}" ${chosen.includes(o.value) ? "checked" : ""}> ${esc(o.label)}<i class="n">${o.n}</i></label>`).join("")
       || `<p class="fine">Nothing to list yet.</p>`;
   };
+  for (const f of [...(state.catalog?.fields || []), ...(source.fields || [])]) state.fieldNames.set(f.id, f.name);
+  $("#f-fields").innerHTML = rows("fields", (source.fields || []).map(f => ({ value: f.id, label: f.name, n: f.n })), values.fields || [], fieldName);
   $("#f-countries").innerHTML = rows("countries", (source.countries || []).map(c => ({ value: c.code, label: c.name, n: c.n })), chosenC, countryName);
   const cities = (source.places || []).filter(p => !chosenC.length || chosenC.includes(p.country));
   $("#f-places").innerHTML = rows("places", cities.map(p => ({ value: p.key, label: `${p.city}, ${countryName(p.country)}`, n: p.n })), chosenP,
@@ -838,7 +842,7 @@ $("#filters").addEventListener("input", e => { if (e.target.dataset.find) render
 function fillForm(values) {
   renderLocations();
   $("#filters").querySelectorAll("[data-f]").forEach(el => {
-    if (el.dataset.f === "countries" || el.dataset.f === "places") { el.checked = (values[el.dataset.f] || []).includes(el.value); return; }
+    if (["countries", "places", "fields"].includes(el.dataset.f)) { el.checked = (values[el.dataset.f] || []).includes(el.value); return; }
     const v = values[el.dataset.f];
     if (el.type === "radio") el.checked = el.value === v;
     else if (el.type === "checkbox" && ["source_types", "work_mode", "role_type"].includes(el.dataset.f))
@@ -870,7 +874,7 @@ function showFilters(r) {
 function readFilter(el) {
   const k = el.dataset.f;
   if (k === "source_types") return [...$("#filters").querySelectorAll("[data-f=source_types]:checked")].map(x => x.value);
-  if (k === "countries" || k === "places") {          // keep choices a typed search has left out of the list
+  if (k === "countries" || k === "places" || k === "fields") {          // keep choices a typed search has left out of the list
     const current = (state.draft || state.filters)[k] || [];
     const boxes = [...$("#filters").querySelectorAll(`[data-f=${k}]`)];
     const listed = new Set(boxes.map(b => b.value));

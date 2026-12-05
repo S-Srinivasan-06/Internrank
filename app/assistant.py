@@ -15,7 +15,8 @@ student and run searches for them. Reply ONLY with a JSON object:
  "filters": {"only the filters to change": "..."}, "clear_filters": false, "sort": null}
 Filters you may set (leave out anything the student did not ask for):
  work_mode: list of "remote", "onsite", "hybrid" ([] = any)
- role_type: list of "engineering", "research" ([] = any)
+ fields: list of field ids ([] = any): software, ai, data, research, hardware, engineering, security, product, design,
+   marketing, sales, finance, consulting, operations, people, legal, support, health, education, other
  countries: list of ISO 3166 two-letter codes, e.g. ["IN", "DE"] ([] = anywhere)
  paid_only: true/false; pay_stated_only: true/false
  min_stipend_engineering, min_stipend_research: minimum pay in Indian rupees per month (number, 0 = off)
@@ -33,7 +34,7 @@ Student's résumé: RESUME
 Conversation:
 HISTORY"""
 
-KEYS = ("work_mode", "role_type", "countries", "paid_only", "pay_stated_only", "min_stipend_engineering",
+KEYS = ("work_mode", "fields", "countries", "paid_only", "pay_stated_only", "min_stipend_engineering",
         "min_stipend_research", "deadline_within_days", "opens_within_days", "duration_months", "schedule",
         "companies_include", "companies_exclude", "title_any", "exclude_words", "my_batch", "min_fit")
 

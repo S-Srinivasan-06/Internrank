@@ -99,18 +99,16 @@
                 <label><input type="checkbox" data-f="work_mode" value="onsite"><span>On-site</span></label>
                 <label><input type="checkbox" data-f="work_mode" value="hybrid"><span>Hybrid</span></label>
               </div></div>
-            <div class="field"><span class="field-label">Role <span class="muted">none = any</span></span>
-              <div class="seg">
-                <label><input type="checkbox" data-f="role_type" value="engineering"><span>Engineering</span></label>
-                <label><input type="checkbox" data-f="role_type" value="research"><span>Research</span></label>
-              </div></div>
+            <div class="field"><span class="field-label">Field <span class="muted">none = any</span></span>
+              <input type="search" class="f-find" data-find="fields" placeholder="Find a field, e.g. marketing" aria-label="Find a field">
+              <div class="f-checks f-scroll" id="f-fields"></div></div>
             <div class="field"><span class="field-label">Countries <span class="muted">none = anywhere</span></span>
               <input type="search" class="f-find" data-find="countries" placeholder="Find a country" aria-label="Find a country">
               <div class="f-checks f-scroll" id="f-countries"></div></div>
             <div class="field"><span class="field-label">Places <span class="muted">cities in your countries</span></span>
               <input type="search" class="f-find" data-find="places" placeholder="Find a city" aria-label="Find a city">
               <div class="f-checks f-scroll" id="f-places"></div>
-              <p class="fine">A city narrows only its own country. Remote roles open to a chosen country are included.</p></div>
+              <p class="fine">A city shows roles based there. Remote roles count for a country you pick without choosing its cities.</p></div>
           </details>
 
           <details class="f-group" ><summary>Pay</summary>
