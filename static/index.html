@@ -50,7 +50,7 @@
         <label for="starter-query">Suggested search</label>
         <select id="starter-query"><option value="">Choose a role</option></select>
       </details>
-      <button id="reference-search" class="btn btn-sm" type="button">Browse reference list</button>
+      <button id="reference-search" class="btn btn-sm" type="button">Browse reference leads</button>
       <p id="browse-note" class="fine" hidden>Showing available internships with your filters.</p>
       <p id="demo-banner" class="demo-note" hidden>Showing labelled demo listings. Switch Demo off to search live sources.</p>
       <div id="ask-box" class="panel ask-box" hidden aria-live="polite"></div>
@@ -70,36 +70,27 @@
 
     <div class="layout">
       <aside class="sidebar">
-        <button type="button" id="f-toggle" class="btn btn-sm f-toggle" aria-controls="filters" aria-expanded="false">Filters <span id="f-count-m" class="count">0</span></button>
         <form id="filters" class="side-card" autocomplete="off">
           <div class="f-head">
             <h2>Filters <span id="f-count" class="count">0</span></h2>
             <span class="f-actions">
-              <button type="button" class="link-btn" id="f-original" title="Paid, off-campus, ₹40k/₹20k minimums, remote open to India, next summer, visa, still open, your batch">My original rules</button>
-              <button type="button" class="link-btn" id="f-clear">Clear</button>
+              <button type="button" class="link-btn" id="f-original" title="Paid only, open to off-campus students, Engineering at least ₹40,000/mo and Research ₹20,000/mo, remote roles must allow India, next summer start, visa support if abroad, still open, your graduation year">Eligibility preset</button>
+              <button type="button" class="link-btn" id="f-clear">Clear all</button>
             </span>
           </div>
-          <label class="field"><span class="field-label">Sort by</span>
-            <select data-f="sort">
-              <option value="relevance">Relevance</option><option value="stipend">Stipend, highest first</option>
-              <option value="deadline">Deadline, soonest first</option><option value="newest">Newest first</option>
-              <option value="duration">Duration, shortest first</option>
-              <option value="fit">Résumé fit</option>
-            </select></label>
+          <p class="fine f-preset-note">Eligibility preset: paid, off-campus, Engineering ≥ ₹40,000/mo, Research ≥ ₹20,000/mo, remote open to India, next summer, visa if abroad, still open.</p>
 
           <details class="f-group" open><summary>Role and place</summary>
-            <div class="field"><span class="field-label">Work mode</span>
-              <div class="seg seg-4">
-                <label><input type="radio" name="work_mode" data-f="work_mode" value="any"><span>Any</span></label>
-                <label><input type="radio" name="work_mode" data-f="work_mode" value="remote"><span>Remote</span></label>
-                <label><input type="radio" name="work_mode" data-f="work_mode" value="onsite"><span>On-site</span></label>
-                <label><input type="radio" name="work_mode" data-f="work_mode" value="hybrid"><span>Hybrid</span></label>
-              </div></div>
-            <div class="field"><span class="field-label">Role</span>
+            <div class="field"><span class="field-label">Work mode <span class="muted">none = any</span></span>
               <div class="seg">
-                <label><input type="radio" name="role_type" data-f="role_type" value="any"><span>Any</span></label>
-                <label><input type="radio" name="role_type" data-f="role_type" value="engineering"><span>Eng</span></label>
-                <label><input type="radio" name="role_type" data-f="role_type" value="research"><span>Research</span></label>
+                <label><input type="checkbox" data-f="work_mode" value="remote"><span>Remote</span></label>
+                <label><input type="checkbox" data-f="work_mode" value="onsite"><span>On-site</span></label>
+                <label><input type="checkbox" data-f="work_mode" value="hybrid"><span>Hybrid</span></label>
+              </div></div>
+            <div class="field"><span class="field-label">Role <span class="muted">none = any</span></span>
+              <div class="seg">
+                <label><input type="checkbox" data-f="role_type" value="engineering"><span>Engineering</span></label>
+                <label><input type="checkbox" data-f="role_type" value="research"><span>Research</span></label>
               </div></div>
             <div class="field"><span class="field-label">Where</span>
               <div class="seg">
@@ -176,15 +167,27 @@
 
           <label class="switch f-strict" title="When a filter can't be checked from the posting (e.g. pay not stated), hide the listing instead of showing it under To verify"><input type="checkbox" data-f="strict"><span class="track"></span><span>Hide what a filter can't confirm</span></label>
           <label class="switch"><input type="checkbox" id="show-rejected"><span class="track"></span><span>Show filtered out</span></label>
+          <button type="button" class="btn btn-sm btn-primary f-done" id="f-done">Show results</button>
         </form>
       </aside>
 
       <section class="results">
+        <div class="results-bar">
+          <button type="button" id="f-toggle" class="btn btn-sm f-toggle" aria-controls="filters" aria-expanded="false">Filters <span id="f-count-m" class="count">0</span></button>
+          <label class="sort-inline"><span>Sort</span>
+            <select id="sort" aria-label="Sort results">
+              <option value="relevance">Best match</option><option value="stipend">Highest monthly stipend</option>
+              <option value="deadline">Deadline soonest</option><option value="opening">Opening soonest</option>
+              <option value="newest">Newest first</option><option value="duration">Shortest duration</option>
+              <option value="fit">Résumé fit (add a résumé)</option>
+            </select></label>
+        </div>
+        <div id="active-chips" class="chips active-chips" hidden></div>
         <nav class="tabs" role="tablist">
           <button class="tab active" data-tab="match" role="tab">Matches <span class="count" id="c-match">0</span></button>
           <button class="tab" data-tab="needs_verification" role="tab">To verify <span class="count" id="c-verify">0</span></button>
           <button class="tab" data-local-only data-tab="inbox" role="tab">Inbox <span class="count" id="c-inbox">0</span></button>
-          <button class="tab" data-local-only data-tab="applied" role="tab">Applied <span class="count" id="c-applied">0</span></button>
+          <button class="tab" data-tab="applied" role="tab">Applications <span class="count" id="c-applied">0</span></button>
           <button class="tab" data-local-only data-tab="saved" role="tab">Saved <span class="count" id="c-saved">0</span></button>
           <span class="tab-ink" aria-hidden="true"></span>
         </nav>

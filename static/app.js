@@ -6,7 +6,7 @@ function discoverySource(listing) {
 
 const state = { query: "", keywords: [], source: "", results: { match: [], needs_verification: [], rejected: [] },
                 tab: "match", saved: [], status: null, newIds: new Set(),
-                inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null };
+                inbox: { items: [], total: 0, source: "agent" }, apps: [], lastExport: null, cards: new Map() };
 const STATUSES = ["Saved", "Applied", "OA/Assessment", "Interview", "Offer", "Rejected", "Ghosted", "Withdrawn"];
 
 // Small line icons (one colour, currentColor), instead of text glyphs.
@@ -73,29 +73,80 @@ function deadlineTag(j) {
 }
 const ARROW = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const demoBadge = j => j.is_demo ? `<span class="src-demo">Demo</span>` : "";
+// the one date a student can act on: an upcoming opening, else the deadline, else when it was posted
+function nextDate(j) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (j.opens_at && j.opens_at.slice(0, 10) > today) return `<span class="tag when">Opens ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>`;
+  if (j.deadline) return deadlineTag(j).replace('class="tag', 'class="tag when');
+  if (j.opens_at) return `<span class="tag when">Open since ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>`;
+  if (j.published_at) return `<span class="tag">Posted ${esc(fmtDate(j.published_at.slice(0, 10)))}</span>`;
+  return "";
+}
 function jobCard(j, kind) {
-  const isNew = j.application_status ? `<span class="tag applied-tag">${esc(j.application_status)}</span>`
-    : state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "<span></span>";
+  const app = appFor(j), others = otherAppsAt(j, app);
+  const isNew = state.newIds.has(j.id) ? `<span class="new-badge">NEW</span>` : "<span></span>";
   let note = "";
   if (kind === "inbox") kind = j.status;
   if (kind === "match" && (j.matched_keywords || []).length) note = `<div class="note">Matched ${j.matched_keywords.map(esc).join(", ")}</div>`;
-  if (kind === "needs_verification") note = `<div class="note verify">Confirm: ${j.reasons.map(r => esc(r.rule).toLowerCase()).join(", ")}</div>`;
+  // what this search needs confirmed, in the posting's own terms ("Hybrid work mode unconfirmed")
+  if (kind === "needs_verification") note = `<div class="note verify">To verify: ${j.reasons.filter(r => r.result !== "fail")
+    .map(r => esc(r.result === "unknown" && /unconfirmed|not stated/.test(r.detail || "") ? r.detail : r.rule)).join(" · ")}</div>`;
   if (kind === "rejected") note = `<div class="note reject">${j.reasons.filter(r => r.result === "fail").map(r => esc(r.detail)).join(" ")}</div>`;
+  const known = [], missing = [];
+  if (j.pay_monthly_inr) known.push(j.pay_text   // the employer's own figure first, then the ₹/month used for sorting
+    ? `<span class="tag pay" title="Converted at the fixed rates under Pay"><b>${esc(j.pay_text)}</b>&nbsp;≈ ${inr(j.pay_monthly_inr)}/mo</span>`
+    : `<span class="tag pay"><b>${inr(j.pay_monthly_inr)}</b>/mo</span>`);
+  else if (["unknown", null, undefined].includes(j.pay_status)) missing.push("pay"); else known.push(payTag(j));
+  // "Mode unknown · country not stated": keep what is known as a tag, list the rest under Not stated
+  const parts = (j.location_summary || "").split(" · ").filter(Boolean);
+  const knownLoc = parts.filter(x => !/^mode unknown$|not stated$/i.test(x));
+  if (parts.some(x => /^mode unknown$/i.test(x))) missing.push("work mode");
+  if (parts.some(x => /countr(y|ies) not stated$/i.test(x))) missing.push(/countries/i.test(j.location_summary) ? "which countries" : "country");
+  if (knownLoc.length) known.push(`<span class="tag">${esc(knownLoc.join(" · "))}</span>`);
+  if (!j.deadline) missing.push("deadline");
+  if (j.duration_months) known.push(`<span class="tag">About ${esc(j.duration_months)} months</span>`);
   return `<article class="job ${kind === "rejected" ? "rejected" : ""}" data-id="${j.id}" data-url="${esc(j.url)}">
     ${avatar(j.company)}
     <div>
       <h4>${esc(j.title)}</h4>${j.gone_at ? `<span class="tag gone" title="The job board stopped listing it ${esc(fmtDate(j.gone_at.slice(0, 10)))}">Taken down</span>` : ""}
       <div class="co">${esc(j.company)} <span class="host">· ${esc(discoverySource(j) || j.source_host)}</span>${demoBadge(j)}</div>
-      <div class="meta">${payTag(j)}<span class="tag">${esc(j.location_summary)}</span>${deadlineTag(j)}${j.published_at ? `<span class="tag">Posted ${esc(fmtDate(j.published_at.slice(0, 10)))}</span>` : ""}${j.opens_at ? `<span class="tag">Opens ${esc(fmtDate(j.opens_at.slice(0, 10)))}</span>` : ""}${j.reference_lead ? '<span class="tag">Reference lead &middot; check availability</span>' : ""}</div>
+      <div class="meta">${nextDate(j)}${known.join("")}${missing.length ? `<span class="tag unknowns">Not stated: ${missing.join(", ")}</span>` : ""}${j.reference_lead ? '<span class="tag">Reference lead &middot; check availability at source</span>' : ""}${others ? `<span class="tag">${others} other application${others > 1 ? "s" : ""} here</span>` : ""}</div>
       ${note}
     </div>
-    <div class="job-side">${isNew}<span class="arrow">${ARROW}</span></div>
+    <div class="job-side">${isNew}<label class="apply-mark" title="Tick when you have applied"><input type="checkbox" class="applied-box" ${app ? "checked" : ""}> ${app ? `Applied${app.applied_on ? " · " + esc(fmtShort(app.applied_on)) : ""}` : "Applied"}</label><span class="arrow">${ARROW}</span></div>
   </article>`;
+}
+const fmtShort = iso => new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+// ---------- applications: the server tracker locally; this browser's storage on the public site
+const urlKey = u => String(u || "").replace(/^https?:\/\/(www\.)?/i, "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+const coKey = c => String(c || "").toLowerCase().replace(/\(.*?\)|[^a-z0-9]+/g, "");
+const hostedApps = () => { try { return JSON.parse(localStorage.getItem("ir.apps") || "[]"); } catch { return []; } };
+const saveHostedApps = () => localStorage.setItem("ir.apps", JSON.stringify(state.apps));
+function appFor(j) {
+  const k = urlKey(j.url);
+  return state.apps.find(a => (a.listing_id && a.listing_id === j.id && !state.status?.hosted) || (a.url && urlKey(a.url) === k));
+}
+function otherAppsAt(j, own) { const c = coKey(j.company); return state.apps.filter(a => a !== own && coKey(a.company) === c).length; }
+async function markApplied(j) {
+  if (state.status?.hosted) {
+    const today = new Date().toISOString().slice(0, 10);
+    state.apps.push({ id: Date.now(), company: j.company, role: j.title, url: j.url, status: "Applied", applied_on: today,
+                      next_step: "", next_date: "", history: [{ status: "Applied", at: today }] });
+    saveHostedApps(); render(true); toast(`Marked applied: ${j.title}`); return;
+  }
+  try { const r = await api("/api/applications", { method: "POST", body: { listing_id: j.id } }); state.lastExport = r.export; await loadApps(); }
+  catch (e) { toast("Not saved: " + e.message); render(true); }
+}
+async function unmarkApplied(a) {
+  if (!confirm(`Remove “${a.role}” at ${a.company} from your applications?`)) { render(true); return; }
+  if (state.status?.hosted) { state.apps = state.apps.filter(x => x !== a); saveHostedApps(); render(true); return; }
+  const r = await api(`/api/applications/${a.id}`, { method: "DELETE" }); state.lastExport = r.export; await loadApps();
 }
 
 const HELP = {
-  match: "Passed your filters (none are on until you choose). Ranked by your sort; direct postings above reposts.",
-  needs_verification: "Nothing failed, but one of your filters couldn't be confirmed from the posting text.",
+  match: "Every filter you set is confirmed by the posting. Ranked by your sort; on ties, direct postings come first.",
+  needs_verification: "Nothing failed, but the posting doesn't say enough to confirm a filter you set. The reason is on each card.",
   saved: "Runs daily while the app is open. If it was closed at run time, it catches up on next start.",
   inbox: "Postings sent by your agents, newest first, with your filters applied.",
   applied: "Everything you have applied to. The spreadsheet is rewritten after every change.",
@@ -108,7 +159,7 @@ async function loadInbox(more = false) {
   state.inbox = { ...state.inbox, items: more ? state.inbox.items.concat(r.items) : r.items, total: r.total };
   render();
 }
-async function loadApps() { state.apps = await api("/api/applications"); render(); }
+async function loadApps() { state.apps = state.status?.hosted ? hostedApps() : await api("/api/applications"); render(); }
 function inboxView() {
   const { items, total, source } = state.inbox;
   const pick = `<div class="inbox-src seg"><label><input type="radio" name="inbox-src" value="agent" ${source === "agent" ? "checked" : ""}><span>From agents</span></label>
@@ -125,19 +176,33 @@ function appliedView() {
     <input name="role" placeholder="Role" required maxlength="200" aria-label="Role">
     <input name="url" type="url" placeholder="https://… (optional)" maxlength="2000" aria-label="Posting URL">
     <button class="btn btn-sm btn-primary">Add</button></form>`;
-  const rows = state.apps.map(a => `<div class="app-row${a.stale ? " stale" : ""}" data-aid="${a.id}">
-      <div class="app-main"><b>${a.listing_id ? `<a href="#/job/${a.listing_id}">${esc(a.role)}</a>` : esc(a.role)}</b>
+  const today = new Date().toISOString().slice(0, 10);
+  const stale = a => a.stale ?? (a.status === "Applied" && a.applied_on && (Date.now() - new Date(a.applied_on)) > 21 * 864e5);
+  const row = a => `<div class="app-row${stale(a) ? " stale" : ""}" data-aid="${a.id}">
+      <div class="app-main"><b>${a.listing_id && !state.status?.hosted ? `<a href="#/job/${a.listing_id}">${esc(a.role)}</a>` : a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.role)}</a>` : esc(a.role)}</b>
         <span class="co">${esc(a.company)}${a.applied_on ? ` · applied ${fmtDate(a.applied_on)}` : ""}</span>
-        ${a.stale ? `<span class="ghost" title="Applied, and no update for over 21 days">Ghosted?</span>` : ""}${a.listing_gone ? `<span class="tag gone">Posting taken down</span>` : ""}</div>
+        ${stale(a) ? `<span class="ghost" title="Applied, and no update for over 21 days">Ghosted?</span>` : ""}${a.listing_gone ? `<span class="tag gone">Posting taken down</span>` : ""}</div>
       <select class="a-status" aria-label="Status">${STATUSES.map(s => `<option${s === a.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
       <input class="a-next" value="${esc(a.next_step || "")}" placeholder="Next step" maxlength="200" aria-label="Next step">
       <input class="a-date" type="date" value="${esc(a.next_date || "")}" aria-label="Next date">
       <button class="icon-btn a-del" aria-label="Remove ${esc(a.company)} ${esc(a.role)}">${IC.x}</button>
-    </div>`).join("");
-  return add + (rows || `<div class="empty">No applications yet. Open a listing and use “Mark applied”, or add one above.</div>`) + exportNote();
+    </div>`;
+  // what needs attention first: an overdue or upcoming next date, then the most recently applied
+  const when = a => a.next_date ? (a.next_date < today ? "0" : "1") + a.next_date : "2" + String(9e12 - new Date(a.applied_on || 0));
+  const groups = {};
+  for (const a of [...state.apps].sort((x, y) => when(x) < when(y) ? -1 : 1)) (groups[coKey(a.company)] ||= []).push(a);
+  const companies = Object.values(groups).sort((x, y) => when(x[0]) < when(y[0]) ? -1 : 1);
+  const html = companies.map(list => { const next = list.find(a => a.next_date);
+    return `<details class="app-co" open><summary><b>${esc(list[0].company)}</b><span class="muted">${list.length} application${list.length > 1 ? "s" : ""}${next ? ` · Next: ${esc(next.next_step || next.role)} · ${esc(fmtShort(next.next_date))}${next.next_date < today ? " (overdue)" : ""}` : ""}</span></summary>${list.map(row).join("")}</details>`; }).join("");
+  const where = state.status?.hosted ? `<p class="fine">Saved in this browser only. Tick “Applied” on any posting, or add one here.</p>` : "";
+  return add + where + (html || `<div class="empty">No applications yet. Tick “Applied” on a posting, or add one above.</div>`) + exportNote();
 }
 async function patchApp(aid, body) {
   const a = state.apps.find(x => x.id === aid), before = { ...a };
+  if (state.status?.hosted) {
+    if (body.status && body.status !== a.status) (a.history ||= []).push({ status: body.status, at: new Date().toISOString().slice(0, 10) });
+    Object.assign(a, body); saveHostedApps(); render(true); return;
+  }
   Object.assign(a, body); render(true);                   // optimistic: show it now, undo if the server refuses
   try { const r = await api(`/api/applications/${aid}`, { method: "PATCH", body });
         Object.assign(a, r.application); state.lastExport = r.export; render(true); }
@@ -167,6 +232,7 @@ function render(quiet = false) {
     $("#rejected-wrap").hidden = true;
     return;
   }
+  if (list.getAttribute("aria-busy") === "true") { list.innerHTML = skeletonRows(4); return; }   // a search is still loading
   const pages = Math.max(1, Math.ceil(r[state.tab].length / 50));
   state.page = Math.min(state.page || 1, pages);
   const start = (state.page - 1) * 50;
@@ -176,11 +242,47 @@ function render(quiet = false) {
   $("#page-next").disabled = state.page === pages;
   $("#page-position").textContent = "Page " + state.page + " of " + pages;
   if (total > 50) $("#tab-help").textContent = "Showing " + (start + 1) + "-" + (start + items.length) + " of " + total + ".";
-  list.innerHTML = items.length ? items.map(j => jobCard(j, state.tab)).join("")
-    : `<div class="empty">${state.query ? "Nothing here for this search." : "Search above to see ranked internships."}</div>`;
+  state.cards = new Map(r[state.tab].map(j => [String(j.id), j]));
+  const nVerify = r.totals?.needs_verification ?? r.needs_verification.length;
+  const nRef = state.status?.reference_count;
+  const empty = !state.query
+    ? `Search above${nRef ? `, or <button type="button" class="btn btn-sm" data-act="reference">Browse ${nRef} reference leads</button>` : "."}`
+    : state.tab === "match" && nVerify
+      ? `No confirmed matches. ${nVerify} posting${nVerify > 1 ? "s don't" : " doesn't"} say enough to confirm your filters.<br><button type="button" class="btn btn-sm" data-act="verify">Review ${nVerify} lead${nVerify > 1 ? "s" : ""}</button>`
+      : (state.filterSettings?.active ? `Nothing passes these filters. <button type="button" class="btn btn-sm" data-act="clear">Clear all filters</button>` : "Nothing found for this search. Try broader words.");
+  list.innerHTML = items.length ? items.map(j => jobCard(j, state.tab)).join("") : `<div class="empty">${empty}</div>`;
   const showRej = $("#show-rejected").checked && state.tab === "match" && r.rejected.length > start;
   $("#rejected-wrap").hidden = !showRej;
-  if (showRej) $("#rejected").innerHTML = r.rejected.slice(start, start + 50).map(j => jobCard(j, "rejected")).join("");
+  if (showRej) { $("#rejected").innerHTML = r.rejected.slice(start, start + 50).map(j => jobCard(j, "rejected")).join("");
+                 for (const j of r.rejected) state.cards.set(String(j.id), j); }
+}
+
+// active filters as removable chips (the same count as the Filters button), with Clear all filters
+function filterChips() {
+  const s = state.filterSettings; if (!s) return;
+  const f = state.filters, d = s.defaults, form = $("#filters"), chips = [];
+  const text = el => (el.closest("label")?.querySelector("span:last-child")?.textContent || el.closest("label")?.textContent || "").trim();
+  const list = v => Array.isArray(v) ? v : v && v !== "any" ? [v] : [];
+  for (const k of Object.keys(d)) {
+    if (["sort", "strict", "hide_removed"].includes(k) || JSON.stringify(f[k]) === JSON.stringify(d[k])) continue;
+    const els = [...form.querySelectorAll(`[data-f="${k}"]`)];
+    if (!els.length) continue;
+    const el = els[0];
+    if (["work_mode", "role_type", "source_types"].includes(k)) {
+      for (const v of list(f[k])) { const box = els.find(e => e.value === v);
+        chips.push({ label: box ? text(box) : v, k, v: (() => { const rest = list(f[k]).filter(x => x !== v); return k === "source_types" ? rest : rest.length ? rest : "any"; })() }); }
+    } else if (el.type === "radio") chips.push({ label: text(els.find(e => e.value === f[k]) || el), k, v: d[k] });
+    else if (el.type === "checkbox") chips.push({ label: text(el), k, v: d[k] });
+    else if (el.type === "number") chips.push({ label: `${el.closest("label").firstChild.textContent.replace(", min ₹/mo", "").trim()} ≥ ${inr(f[k])}/mo`, k, v: 0 });
+    else if (el.tagName === "SELECT") chips.push({ label: `${el.closest("label").querySelector(".field-label")?.textContent || ""}: ${el.selectedOptions[0]?.textContent || f[k]}`, k, v: d[k] });
+    else chips.push({ label: `${el.closest("label").firstChild.textContent.trim()}: ${f[k]}`, k, v: d[k] });
+  }
+  state.chipList = chips;
+  for (const id of ["#f-count", "#f-count-m"]) { $(id).textContent = chips.length; $(id).classList.toggle("on", chips.length > 0); }
+  const box = $("#active-chips");
+  box.hidden = !chips.length;
+  box.innerHTML = chips.map((c, i) => `<span class="chip">${esc(c.label)}<button type="button" data-chip="${i}" aria-label="Remove ${esc(c.label)}">${IC.x}</button></span>`).join("")
+    + (chips.length ? `<button type="button" class="link-btn" data-act="clear">Clear all filters</button>` : "");
 }
 
 // placeholder cards with the same shape as real ones, so the page doesn't jump when results arrive
@@ -214,6 +316,8 @@ async function runSearch(keywords, ignoreIntent = false, referenceOnly = false) 
   const token = accessToken;
   const requestId = ++searchRequest;
   state.query = q;
+  state.view = referenceOnly ? "reference" : "search";
+  writeUrl();
   $("#browse-note").hidden = true;
   $("#list").innerHTML = skeletonRows(4);
   $("#list").setAttribute("aria-busy", "true");
@@ -284,7 +388,11 @@ async function answer(rule, value) {
 state.sel = -1;
 function openCard(card) {
   if (state.status?.hosted) {
-    if (/^https?:\/\//i.test(card.dataset.url)) window.open(card.dataset.url, "_blank", "noopener");
+    if (/^https?:\/\//i.test(card.dataset.url)) {
+      window.open(card.dataset.url, "_blank", "noopener");
+      const j = state.cards?.get(card.dataset.id);
+      if (j && !appFor(j)) state.pendingApply = j;
+    }
     return;
   }
   location.hash = `#/job/${card.dataset.id}`;
@@ -451,6 +559,7 @@ $("#save-search").addEventListener("click", async () => {
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => { state.tab = t.dataset.tab; state.page = 1; state.sel = -1; render(); }));
 $("#show-rejected").addEventListener("change", render);
 $("#list").addEventListener("click", async e => {
+  if (e.target.closest(".apply-mark")) return;          // the tick has its own change handler
   const card = e.target.closest(".job");
   if (card) { openCard(card); return; }
   if (e.target.id === "inbox-more") { e.target.textContent = "Loading…"; return loadInbox(true); }
@@ -458,6 +567,7 @@ $("#list").addEventListener("click", async e => {
   if (row && e.target.classList.contains("a-del")) {
     const aid = +row.dataset.aid, a = state.apps.find(x => x.id === aid);
     if (!confirm(`Remove “${a.role}” at ${a.company} from the tracker?`)) return;
+    if (state.status?.hosted) { state.apps = state.apps.filter(x => x !== a); saveHostedApps(); render(true); return; }
     const r = await api(`/api/applications/${aid}`, { method: "DELETE" });
     state.lastExport = r.export; await loadApps(); return;
   }
@@ -480,10 +590,22 @@ $("#list").addEventListener("submit", async e => {
   e.preventDefault();
   const f = new FormData(e.target), body = { company: f.get("company").trim(), role: f.get("role").trim() };
   if (f.get("url").trim()) body.url = f.get("url").trim();
+  if (state.status?.hosted) {
+    const today = new Date().toISOString().slice(0, 10);
+    state.apps.push({ id: Date.now(), ...body, status: "Applied", applied_on: today, next_step: "", next_date: "", history: [{ status: "Applied", at: today }] });
+    saveHostedApps(); render(true); return;
+  }
   try { const r = await api("/api/applications", { method: "POST", body }); state.lastExport = r.export; await loadApps(); }
   catch (err) { toast("Not added: " + err.message); }
 });
+for (const box of ["#list", "#rejected"]) $(box).addEventListener("change", e => {
+  if (!e.target.classList.contains("applied-box")) return;
+  const j = state.cards.get(e.target.closest(".job").dataset.id); if (!j) return;
+  const a = appFor(j);
+  if (e.target.checked && !a) markApplied(j); else if (!e.target.checked && a) unmarkApplied(a);
+});
 $("#list").addEventListener("change", async e => {
+  if (e.target.classList.contains("applied-box")) return;
   if (e.target.name === "inbox-src") { state.inbox.source = e.target.value; return loadInbox(); }
   const row = e.target.closest(".app-row");
   if (row) {
@@ -499,7 +621,7 @@ $("#list").addEventListener("change", async e => {
   if (e.target.classList.contains("s-time")) await api(`/api/saved/${sid}`, { method: "PATCH", body: { schedule_time: e.target.value } });
   await loadSaved();
 });
-$("#rejected").addEventListener("click", e => { const c = e.target.closest(".job"); if (c) openCard(c); });
+$("#rejected").addEventListener("click", e => { if (e.target.closest(".apply-mark")) return; const c = e.target.closest(".job"); if (c) openCard(c); });
 
 function route() {
   const m = location.hash.match(/^#\/job\/(\d+)/);
@@ -510,6 +632,21 @@ function route() {
   }
 }
 window.addEventListener("hashchange", route);
+function askOnReturn() {
+  const j = state.pendingApply;
+  if (document.hidden || !j) return;
+  state.pendingApply = null;
+  document.querySelector(".return-ask")?.remove();
+  const bar = document.createElement("div");
+  bar.className = "return-ask"; bar.setAttribute("role", "dialog"); bar.setAttribute("aria-label", "Did you apply?");
+  bar.innerHTML = `<span>Did you submit your application for <b>${esc(j.title)}</b> at ${esc(j.company)}?</span>
+    <button type="button" class="btn btn-sm btn-primary" data-yes>Yes, mark as applied</button><button type="button" class="btn btn-sm" data-no>Not yet</button>`;
+  bar.addEventListener("click", e => { if (e.target.closest("[data-yes]")) { markApplied(j); bar.remove(); } else if (e.target.closest("[data-no]")) bar.remove(); });
+  document.body.appendChild(bar);
+  bar.querySelector("[data-yes]").focus();
+}
+document.addEventListener("visibilitychange", askOnReturn);
+window.addEventListener("focus", () => setTimeout(askOnReturn, 300));
 
 // ---------- filters panel (saved on the server, so search, Inbox, saved searches and agents all use them)
 // summer start years: this year and the next three, worked out from today's date
@@ -521,7 +658,8 @@ function showFilters(r) {
   form.querySelectorAll("[data-f]").forEach(el => {
     const v = r.filters[el.dataset.f];
     if (el.type === "radio") el.checked = el.value === v;
-    else if (el.type === "checkbox" && el.dataset.f === "source_types") el.checked = v.includes(el.value);
+    else if (el.type === "checkbox" && ["source_types", "work_mode", "role_type"].includes(el.dataset.f))
+      el.checked = (Array.isArray(v) ? v : [v]).includes(el.value);
     else if (el.type === "checkbox") el.checked = !!v;
     else if (el.type === "number") el.value = v ? v : "";
     else el.value = v;
@@ -533,13 +671,19 @@ function showFilters(r) {
     form.querySelectorAll("[data-f=hide_applied],[data-f=hide_removed],[data-f=posted_within_days]").forEach(el => {
       el.closest("label").hidden = true;
     });
-    form.querySelector('option[value="newest"]').hidden = true;
+    $('#sort option[value="newest"]').hidden = true;
   }
-  if (r.resume) $("[data-f=sort] option[value=fit]").disabled = false; else $("[data-f=sort] option[value=fit]").disabled = true;
+  $("#sort").value = r.filters.sort;
+  $("#sort option[value=fit]").disabled = !r.resume;
+  filterChips();
 }
 function readFilter(el) {
   const k = el.dataset.f;
   if (k === "source_types") return [...$("#filters").querySelectorAll("[data-f=source_types]:checked")].map(x => x.value);
+  if (k === "work_mode" || k === "role_type") {       // several = either; none = any
+    const v = [...$("#filters").querySelectorAll(`[data-f=${k}]:checked`)].map(x => x.value);
+    return v.length === 0 ? "any" : v.length === 1 ? v[0] : v.sort();
+  }
   if (el.type === "checkbox") return el.checked;
   if (el.type === "number" || "num" in el.dataset) return Math.max(0, Math.round(+el.value || 0));
   return el.value.trim ? el.value.trim() : el.value;
@@ -556,8 +700,10 @@ async function saveFilters(body) {
       && JSON.stringify(next[k]) !== JSON.stringify(defaults[k])).length;
     showFilters({ ...state.filterSettings, filters: next, active });
     // hosted: the filters live in this page, so run the search again with them (a repeat search is served from
-    // the shared cache: no model call)
-    if (state.query && $("#q").value.trim()) runSearch();
+    // the shared cache: no model call), whichever collection is showing
+    if (state.view === "reference") runSearch(undefined, false, true);
+    else if (state.query && $("#q").value.trim()) runSearch();
+    else writeUrl();
     return;
   }
   try {
@@ -578,10 +724,60 @@ $("#filters").addEventListener("change", e => {
 });
 $("#filters").addEventListener("submit", e => e.preventDefault());
 $("#f-clear").addEventListener("click", () => saveFilters({ preset: "none" }));
+$("#sort").addEventListener("change", e => saveFilters({ sort: e.target.value }));
 $("#f-toggle").addEventListener("click", e => {      // narrow screens: the panel folds away above the results
   const open = $(".sidebar").classList.toggle("f-open");
   e.currentTarget.setAttribute("aria-expanded", open);
+  if (open) $(".sidebar").scrollIntoView({ block: "start" });
 });
+$("#f-done").addEventListener("click", () => {       // narrow screens: close the panel and go back to the results
+  $(".sidebar").classList.remove("f-open"); $("#f-toggle").setAttribute("aria-expanded", "false");
+  $(".results").scrollIntoView({ block: "start" });
+});
+$("#active-chips").addEventListener("click", e => {
+  const b = e.target.closest("[data-chip]"); if (!b) return;
+  const c = state.chipList[+b.dataset.chip]; saveFilters({ [c.k]: c.v });
+});
+document.addEventListener("click", e => {             // buttons inside empty states and the chip row
+  const a = e.target.closest("[data-act]"); if (!a) return;
+  if (a.dataset.act === "clear") saveFilters({ preset: "none" });
+  if (a.dataset.act === "reference") runSearch(undefined, false, true);
+  if (a.dataset.act === "verify") { state.tab = "needs_verification"; state.page = 1; render(); }
+});
+
+// ---------- the address holds the collection, search words, filters and sort, so a copied link opens the same view
+function writeUrl() {
+  if (!state.status?.hosted || !state.filterSettings || state.applyingUrl) return;
+  const u = new URLSearchParams(), d = state.filterSettings.defaults;
+  if (state.view === "reference") u.set("view", "reference"); else if (state.query) u.set("q", state.query);
+  for (const [k, v] of Object.entries(state.filters)) {
+    if (JSON.stringify(v) === JSON.stringify(d[k])) continue;
+    for (const x of Array.isArray(v) ? v : [v]) u.append(k, x);
+  }
+  const next = u.toString() ? "?" + u : location.pathname;
+  if (next !== location.search && !(next === location.pathname && !location.search)) history.pushState(null, "", next + location.hash);
+}
+function readUrl() {
+  const u = new URLSearchParams(location.search), d = state.filterSettings.defaults, f = { ...d };
+  for (const k of new Set(u.keys())) {
+    if (!(k in d)) continue;
+    const all = u.getAll(k), def = d[k];
+    f[k] = Array.isArray(def) || (["work_mode", "role_type"].includes(k) && all.length > 1) ? all
+      : typeof def === "boolean" ? all[0] === "true" : typeof def === "number" ? Math.max(0, +all[0] || 0) : all[0];
+  }
+  return { f, q: u.get("q"), reference: u.get("view") === "reference" };
+}
+function applyUrl() {
+  if (!state.status?.hosted) return;
+  const { f, q, reference } = readUrl();
+  state.applyingUrl = true;
+  const active = Object.keys(f).filter(k => !["sort", "strict", "hide_removed"].includes(k) && JSON.stringify(f[k]) !== JSON.stringify(state.filterSettings.defaults[k])).length;
+  showFilters({ ...state.filterSettings, filters: f, active });
+  if (reference) runSearch(undefined, false, true).finally(() => { state.applyingUrl = false; });
+  else if (q) { $("#q").value = q; runSearch().finally(() => { state.applyingUrl = false; }); }
+  else { state.applyingUrl = false; state.query = ""; state.view = null; state.results = { match: [], needs_verification: [], rejected: [] }; render(); }
+}
+window.addEventListener("popstate", applyUrl);
 $("#f-original").addEventListener("click", () => saveFilters({ preset: "original" }));
 
 $("#kw-box").addEventListener("click", async e => {       // drop the filters read from the search words
@@ -930,8 +1126,10 @@ $("#ask-box").addEventListener("click", e => { if (e.target.id === "ask-clear") 
     $("#resume-file").accept += ",.png,.jpg,.jpeg";
     $("#resume-formats").textContent = "PDF, DOCX, PNG or JPG";
   }
+  if (s.reference_count) $("#reference-search").textContent = `Browse ${s.reference_count} reference leads`;
   showFilters(await api("/api/filters"));
-  if (!s.hosted) await Promise.all([loadSaved(), loadInbox(), loadApps()]);
+  if (!s.hosted) await Promise.all([loadSaved(), loadInbox(), loadApps()]); else await loadApps();
   route(); render();
+  if (s.hosted && location.search) applyUrl();
   pollChanges();
 })();
