@@ -564,13 +564,9 @@ a.src{font-size:11.5px;color:var(--char-3)}
 .sort-list li[aria-selected=true]{font-weight:700}
 @media (max-width:560px){.sort-k{display:none}.sort-list{min-width:200px}}
 /* AI assistant: a panel on the right; the page makes room for it on wide screens */
-.ai-launch{background:var(--lav-100);border-color:var(--lav-500)}
-.ai-launch[aria-expanded=true]{background:var(--char);color:var(--white);border-color:var(--char)}
-.ai-panel{position:fixed;top:0;right:0;bottom:0;width:400px;z-index:25;display:flex;flex-direction:column;background:var(--white);
+.ai-panel{position:fixed;top:0;right:0;bottom:0;width:var(--ai-w,40vw);z-index:25;display:flex;flex-direction:column;background:var(--white);
   border-left:1px solid var(--char);box-shadow:-6px 0 24px rgba(34,33,42,.10);animation:aiin 180ms var(--ease)}
 @keyframes aiin{from{transform:translate3d(24px,0,0);opacity:0}}
-@media(min-width:1240px){body.ai-open{padding-right:400px}}
-@media(max-width:560px){.ai-panel{width:100%;border-left:0}body.ai-open{overflow:hidden}}
 .ai-head{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--char)}
 .ai-head h2{display:flex;align-items:center;gap:8px;font:700 18px var(--fun);margin:0 auto 0 0}
 .ai-head h2 svg{color:var(--lav-500)}
@@ -619,4 +615,42 @@ a.src{font-size:11.5px;color:var(--char-3)}
   .top-title mark{color:inherit;background:linear-gradient(transparent 60%,var(--lav-200) 60%);padding:0 2px}
   .hero-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .hero{padding-top:24px}
+}
+/* top bar: only "Upload résumé" keeps its outline; the rest are plain until hovered */
+.top-actions .btn:not(.btn-primary){border-color:transparent;background:transparent;box-shadow:none}
+.top-actions .btn:not(.btn-primary):hover{background:var(--lav-100);transform:none;box-shadow:none}
+.top-actions .ai-launch{color:var(--char)}
+.top-actions .ai-launch[aria-expanded=true]{background:var(--lav-100)}
+.top-actions .ai-launch svg{color:var(--lav-500)}
+/* the assistant: a sidebar on the right edge, 40% wide by default, dragged to any width; the page makes room */
+@media(min-width:861px){
+  body.ai-open{padding-right:var(--ai-w,40vw)}
+  body{transition:padding-right var(--t) var(--ease)}
+  body.ai-dragging{transition:none;user-select:none;cursor:col-resize}
+}
+.ai-grip{position:absolute;left:-5px;top:0;bottom:0;width:10px;cursor:col-resize;z-index:2;touch-action:none}
+.ai-grip::after{content:"";position:absolute;left:4px;top:50%;width:2px;height:44px;margin-top:-22px;border-radius:2px;background:var(--char-3);opacity:0;transition:opacity var(--t) var(--ease)}
+.ai-grip:hover::after,.ai-grip:focus-visible::after,body.ai-dragging .ai-grip::after{opacity:1}
+.ai-grip:hover,body.ai-dragging .ai-grip{background:linear-gradient(90deg,transparent 4px,var(--lav-300) 4px 6px,transparent 6px)}
+.ai-panel{animation:aiin 200ms var(--ease)}
+@keyframes aiin{from{transform:translate3d(100%,0,0)}}
+.ai-x{width:38px;height:38px;display:grid;place-items:center;border-color:var(--hair)}
+.ai-x svg{width:20px;height:20px}
+@media(max-width:860px){
+  .ai-panel{width:100%;border-left:0}
+  .ai-grip{display:none}
+  body.ai-open{overflow:hidden}
+}
+/* narrow screens: one column that never grows past the screen */
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+/* with the assistant open and little room left, the page compacts instead of spilling under it */
+@media(min-width:861px){
+  body.ai-open.ai-tight .top-title{display:none}
+  body.ai-open.ai-tight .topbar-inner{height:auto;min-height:58px;padding-top:6px;padding-bottom:6px}
+  body.ai-open.ai-tight .top-actions{flex-wrap:wrap;justify-content:flex-end;gap:2px 6px;min-width:0}
+  body.ai-open.ai-tight .switcher{flex-wrap:wrap}
+  body.ai-open.ai-tight .tabs{overflow-x:auto;scrollbar-width:none}
+  body.ai-open.ai-tight .tab{white-space:nowrap}
+  body.ai-open.ai-tight .layout{grid-template-columns:216px minmax(0,1fr);gap:18px}
+  body.ai-open.ai-tight .layout.filters-hidden{grid-template-columns:0px minmax(0,1fr);column-gap:0}
 }

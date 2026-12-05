@@ -266,10 +266,11 @@
 </main>
 
 <aside id="ai-panel" class="ai-panel" aria-label="AI assistant" hidden>
+  <div id="ai-grip" class="ai-grip" role="separator" aria-orientation="vertical" aria-label="Resize the assistant" tabindex="0"></div>
   <div class="ai-head">
     <h2><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M10 1.5l1.6 4.9 4.9 1.6-4.9 1.6L10 14.5l-1.6-4.9L3.5 8l4.9-1.6zM15.5 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg> AI assistant</h2>
     <button type="button" class="link-btn" id="ai-new">New chat</button>
-    <button type="button" class="icon-btn" id="ai-close" aria-label="Close the assistant">&times;</button>
+    <button type="button" class="icon-btn ai-x" id="ai-close" aria-label="Close the assistant"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
   </div>
   <div id="ai-gate" class="ai-gate" hidden></div>
   <div id="ai-main" class="ai-main">

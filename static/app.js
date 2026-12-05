@@ -1505,15 +1505,40 @@ async function drawAiResume() {
       : `<span>Add your résumé and I'll match roles to your skills.</span><button type="button" class="btn btn-sm" id="ai-resume-up">Upload résumé</button>`;
   } catch { box.innerHTML = ""; }
 }
+const AI_MIN = 320, aiMax = () => Math.max(AI_MIN, Math.round(innerWidth * 0.7));
+function setAiWidth(px, save = false) {
+  const w = Math.min(aiMax(), Math.max(AI_MIN, Math.round(px)));
+  document.documentElement.style.setProperty("--ai-w", w + "px");
+  document.body.classList.toggle("ai-tight", innerWidth - w < 1000);      // little room left beside it: compact the page
+  $("#ai-grip").setAttribute("aria-valuenow", String(w));
+  if (save) localStorage.setItem("ir.aiw", String(w / innerWidth));
+}
+const savedAiWidth = () => (+localStorage.getItem("ir.aiw") || 0.4) * innerWidth;
+setAiWidth(savedAiWidth());
+window.addEventListener("resize", () => setAiWidth(savedAiWidth()));
+$("#ai-grip").addEventListener("pointerdown", e => {
+  if (narrow()) return;
+  e.preventDefault(); $("#ai-grip").setPointerCapture(e.pointerId); document.body.classList.add("ai-dragging");
+  const move = ev => setAiWidth(innerWidth - ev.clientX);
+  const up = ev => { setAiWidth(innerWidth - ev.clientX, true); document.body.classList.remove("ai-dragging");
+    $("#ai-grip").removeEventListener("pointermove", move); $("#ai-grip").removeEventListener("pointerup", up); moveInk(); };
+  $("#ai-grip").addEventListener("pointermove", move); $("#ai-grip").addEventListener("pointerup", up);
+});
+$("#ai-grip").addEventListener("keydown", e => {
+  const now = $("#ai-panel").offsetWidth;
+  if (e.key === "ArrowLeft") setAiWidth(now + 40, true); else if (e.key === "ArrowRight") setAiWidth(now - 40, true); else return;
+  e.preventDefault(); moveInk();
+});
+$("#ai-grip").addEventListener("dblclick", () => { setAiWidth(innerWidth * 0.4, true); moveInk(); });
 function openAi() {
   $("#ai-panel").hidden = false; document.body.classList.add("ai-open");
   $("#open-ai").setAttribute("aria-expanded", "true");
-  drawAi(); drawAiResume();
+  drawAi(); drawAiResume(); setTimeout(moveInk, 220);
   (aiNeedsLogin() ? $("#ai-login") : $("#ai-input"))?.focus();
 }
 function closeAi() {
   $("#ai-panel").hidden = true; document.body.classList.remove("ai-open");
-  $("#open-ai").setAttribute("aria-expanded", "false"); $("#open-ai").focus();
+  $("#open-ai").setAttribute("aria-expanded", "false"); $("#open-ai").focus(); setTimeout(moveInk, 220);
 }
 $("#open-ai").addEventListener("click", () => $("#ai-panel").hidden ? openAi() : closeAi());
 $("#ai-close").addEventListener("click", closeAi);
