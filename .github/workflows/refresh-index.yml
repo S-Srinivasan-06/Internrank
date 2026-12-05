@@ -1,0 +1,22 @@
+# Rebuilds the shared job list every 10 minutes. Needs the repository secret CRON_SECRET, with the same value as
+# CRON_SECRET in Vercel (Settings > Secrets and variables > Actions).
+name: Refresh job index
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: refresh-job-index
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the refresh endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "CRON_SECRET repository secret is not set"; exit 1; fi
+          curl --fail-with-body --silent --show-error --max-time 120 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" https://internrank.vercel.app/api/cron/refresh
