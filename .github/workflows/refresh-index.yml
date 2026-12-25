@@ -12,14 +12,16 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Refresh the job list
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$CRON_SECRET" ]; then echo "::warning::CRON_SECRET repository secret is not set yet; skipping"; exit 0; fi
-          curl --fail-with-body --silent --show-error --max-time 120 -X POST \
+          # a refresh takes about a minute; a slow job board or database can fail one, so try again
+          curl --fail-with-body --silent --show-error --max-time 320 --retry 2 --retry-delay 60 -X POST \
+            --write-out '\nHTTP %{http_code} in %{time_total}s\n' \
             -H "Authorization: Bearer $CRON_SECRET" https://internrank.vercel.app/api/cron/refresh
       - name: Fill in embeddings, a minute apart
         env:

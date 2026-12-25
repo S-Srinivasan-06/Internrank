@@ -118,7 +118,8 @@ def test_sort_options():
     assert pays == sorted(pays, reverse=True) and len(by_pay) > 2
     by_dl = engine.rank(st, ids, kws, {"sort": "deadline"})["match"]
     dls = [i["deadline"] or "9999" for i in by_dl]
-    assert dls == sorted(dls)
+    today = date.today().isoformat()      # open deadlines first, then passed ones, then none stated
+    assert dls == sorted(dls, key=lambda d: (d == "9999", d < today, d))
 
 
 def test_filters_api_saves_rechecks_and_validates(api):
